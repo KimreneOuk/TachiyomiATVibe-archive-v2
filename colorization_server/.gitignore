@@ -1,0 +1,12 @@
+runs/
+.venv/
+__pycache__/
+*.pyc
+# model weights live in models_local/ (untracked), never in git
+colorcomic/models/weights/
+*.pth
+*.safetensors
+*.zip
+# studio user data (library, history, colored output) — user data, not code
+studio_data/
+service_console.log
