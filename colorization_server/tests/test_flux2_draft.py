@@ -1,9 +1,17 @@
 """Draft-refine composition: the provider's draft becomes the generation
-input (and the self-ref), while the raw page goes to the provider only.
+input (starting latent), while the raw page is the only reference (node 81).
 """
 import json
+import cv2
+import numpy as np
+import pytest
 
+from conftest import make_png
 from engines.flux2_klein import Flux2KleinEngine, Flux2KleinParams
+
+PAGE = make_png(color=(255, 255, 255), size=(64, 64))
+DRAFT_PNG = make_png(color=(128, 128, 128), size=(64, 64))
+RESULT_PNG = make_png(color=(100, 150, 200), size=(64, 64))
 
 # minimal stub with every node id the engine patches (config.py constants)
 WORKFLOW = {
@@ -17,6 +25,7 @@ WORKFLOW = {
     "92:80": {"class_type": "ImageScaleToTotalPixels", "inputs": {"megapixels": 1.0}},
     "92:85": {"class_type": "ImageScaleToTotalPixels", "inputs": {"megapixels": 1.0}},
     "92:73": {"class_type": "RandomNoise", "inputs": {"noise_seed": 1}},
+    "92:87": {"class_type": "SplitSigmas", "inputs": {"step": 6}},
 }
 
 
@@ -30,7 +39,7 @@ class FakeComfy:
     def is_healthy(self, timeout=3):
         return True
 
-    def upload_bytes(self, raw):
+    def upload_bytes(self, raw, name_hint="image.png"):
         name = f"up{len(self.uploads)}.png"
         self.uploads.append((name, raw))
         return name
@@ -43,74 +52,85 @@ class FakeComfy:
         return "output-ref"
 
     def fetch_image(self, ref):
-        return b"RESULT-PNG"
+        return RESULT_PNG
 
 
 def make_engine(tmp_path, provider, enh_provider=None):
     wf_file = tmp_path / "wf.json"
     wf_file.write_text(json.dumps(WORKFLOW), encoding="utf-8")
     comfy = FakeComfy()
-    providers = {"mcv2official": provider}
+    providers = {}
+    if provider is not None:
+        providers["mcv2official"] = provider
     if enh_provider is not None:
         providers["mcv2enh"] = enh_provider
-    return Flux2KleinEngine(comfy, workflow_path=wf_file, draft_providers=providers), comfy
+    return Flux2KleinEngine(
+        comfy, workflow_path=wf_file, refine_workflow_path=wf_file,
+        draft_providers=providers, artifacts_runs_dir=tmp_path), comfy
 
 
 def test_draft_becomes_generation_input(tmp_path):
     seen = []
 
-    def provider(image_bytes, progress, params):
+    def provider(image_bytes, progress, params, palette=None):
         seen.append((image_bytes, params))
-        return b"DRAFT-PNG", {"engine": "mcv2official", "infer_size": 768,
-                              "stages": [{"label": "ffdnnet", "url": "/runs/a.png"},
-                                         {"label": "mcv2_draft", "url": "/runs/b.png"}]}
+        return DRAFT_PNG, {"engine": "mcv2official", "infer_size": 768,
+                           "stages": [{"label": "ffdnnet", "url": "/runs/a.png"},
+                                      {"label": "mcv2_draft", "url": "/runs/b.png"}]}
 
     engine, comfy = make_engine(tmp_path, provider)
-    meta, png = engine.run(b"ORIGINAL-PNG", Flux2KleinParams(draft_refine=True),
+    meta, png = engine.run(PAGE, Flux2KleinParams(draft_refine=True, draft_source="mcv2official"),
                            lambda d, t, label: None)
-    assert seen[0][0] == b"ORIGINAL-PNG"                  # provider saw the raw page
+    assert seen[0][0] == PAGE                             # provider saw the raw page
     assert isinstance(seen[0][1], Flux2KleinParams)       # provider got the params
-    assert comfy.uploads[0] == ("up0.png", b"DRAFT-PNG")  # draft is the main input
-    assert comfy.workflow["81"]["inputs"]["image"] == "up0.png"  # self-ref = draft
+    assert comfy.uploads[0] == ("up0.png", PAGE)          # page is uploaded first
+    assert comfy.uploads[1] == ("up1.png", DRAFT_PNG)     # draft is uploaded second
+    assert comfy.workflow["76"]["inputs"]["image"] == "up1.png"  # node 76 = draft
+    assert comfy.workflow["81"]["inputs"]["image"] == "up0.png"  # node 81 = page
     assert meta["draft"]["engine"] == "mcv2official"
     assert [s["label"] for s in meta["draft"]["stages"]] == ["ffdnnet", "mcv2_draft"]
-    assert png == b"RESULT-PNG"
+
+    # Decodes to 64x64x3 and every pixel is restored to white (pure paper page)
+    decoded = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    assert decoded.shape == (64, 64, 3)
+    assert np.all(decoded == 255)
 
 
 def test_draft_refine_off_skips_provider(tmp_path):
-    def provider(image_bytes, progress, params):
+    def provider(image_bytes, progress, params, palette=None):
         raise AssertionError("provider must not run")
 
     engine, comfy = make_engine(tmp_path, provider)
-    meta, _ = engine.run(b"ORIGINAL-PNG", Flux2KleinParams(), lambda d, t, label: None)
+    meta, _ = engine.run(PAGE, Flux2KleinParams(), lambda d, t, label: None)
     assert "draft" not in meta
-    assert comfy.uploads[0] == ("up0.png", b"ORIGINAL-PNG")
+    assert comfy.uploads[0] == ("up0.png", PAGE)
 
 
-def test_draft_without_provider_is_noted_not_fatal(tmp_path):
+def test_draft_without_provider_raises(tmp_path):
     engine, _ = make_engine(tmp_path, None)
-    meta, png = engine.run(b"ORIGINAL-PNG",
-                           Flux2KleinParams(draft_refine=True), lambda d, t, label: None)
-    assert meta["draft"] == {"skipped": "no draft provider for mcv2official"}
-    assert png == b"RESULT-PNG"
+    with pytest.raises(RuntimeError, match="draft refine unavailable"):
+        engine.run(PAGE,
+                   Flux2KleinParams(draft_refine=True), lambda d, t, label: None)
 
 
 def test_draft_source_selects_provider(tmp_path):
     calls = []
 
-    def official(image_bytes, progress, params):
+    def official(image_bytes, progress, params, palette=None):
         calls.append("official")
-        return b"DRAFT-PLAIN", {"engine": "mcv2official"}
+        return DRAFT_PNG, {"engine": "mcv2official"}
 
-    def enhanced(image_bytes, progress, params):
+    def enhanced(image_bytes, progress, params, palette=None):
         calls.append(("enhanced", params.draft_style))
-        return b"DRAFT-ENH", {"engine": "mcv2enh"}
+        return DRAFT_PNG, {"engine": "mcv2enh"}
 
     engine, comfy = make_engine(tmp_path, official, enh_provider=enhanced)
-    meta, _ = engine.run(b"ORIGINAL-PNG",
+    meta, _ = engine.run(PAGE,
                          Flux2KleinParams(draft_refine=True, draft_source="mcv2enh",
                                           draft_style="webtoon"),
                          lambda d, t, label: None)
     assert calls == [("enhanced", "webtoon")]
     assert meta["draft"]["engine"] == "mcv2enh"
-    assert comfy.uploads[0] == ("up0.png", b"DRAFT-ENH")
+    assert comfy.uploads[0] == ("up0.png", PAGE)
+    assert comfy.uploads[1] == ("up1.png", DRAFT_PNG)
+    assert comfy.workflow["76"]["inputs"]["image"] == "up1.png"

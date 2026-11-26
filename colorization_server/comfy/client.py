@@ -74,10 +74,14 @@ class ComfyUIClient:
         while time.time() < deadline:
             time.sleep(POLL_SECS)
             if cancel_check is not None and cancel_check():
-                self.interrupt()
+                self._abort_prompt(prompt_id)
                 raise ComfyCancelled("cancelled while sampling")
             if progress is not None:
-                progress(0, 1, "sampling")
+                try:
+                    progress(0, 1, "sampling")
+                except Exception:
+                    self._abort_prompt(prompt_id)
+                    raise
             try:
                 hist = self.session.get(f"{self.base_url}/history/{prompt_id}", timeout=10).json()
             except requests.RequestException:
@@ -96,6 +100,7 @@ class ComfyUIClient:
                 raise ComfyError(
                     "ComfyUI no longer has this prompt queued or in history; "
                     "it likely restarted mid-job")
+        self._abort_prompt(prompt_id)
         raise ComfyError(f"generation timed out after {RUN_TIMEOUT_SECS}s")
 
     @staticmethod
@@ -106,14 +111,23 @@ class ComfyUIClient:
         raise ComfyError("ComfyUI history has no output images")
 
     def _in_queue(self, prompt_id: str) -> bool:
+        return self._queue_state(prompt_id) != ""
+
+    def _queue_state(self, prompt_id: str) -> str:
+        """'running', 'pending', or '' once finished/unknown: abort decisions
+        fail closed (a state-fetch error aborts nothing), while dead-poll
+        counting keeps treating either queued state as present."""
         try:
             q = self.session.get(f"{self.base_url}/queue", timeout=10).json()
         except requests.RequestException:
-            return False
-        for item in q.get("queue_running", []) + q.get("queue_pending", []):
+            return ""
+        for item in q.get("queue_running", []) or []:
             if item and item[1] == prompt_id:
-                return True
-        return False
+                return "running"
+        for item in q.get("queue_pending", []) or []:
+            if item and item[1] == prompt_id:
+                return "pending"
+        return ""
 
     def fetch_image(self, img: dict) -> bytes:
         try:
@@ -132,6 +146,27 @@ class ComfyUIClient:
             return self.session.post(f"{self.base_url}/interrupt", timeout=timeout).ok
         except requests.RequestException:
             return False
+
+    def delete_queued(self, prompt_id: str, timeout: float = 15.0) -> bool:
+        """Targeted removal of a PENDING prompt (POST /queue delete); a prompt
+        that started running in the meantime is untouched server-side, so a
+        lost race degrades to a no-op, never to a cross-prompt kill."""
+        try:
+            return self.session.post(f"{self.base_url}/queue",
+                                     json={"delete": [prompt_id]},
+                                     timeout=timeout).ok
+        except requests.RequestException:
+            return False
+
+    def _abort_prompt(self, prompt_id: str) -> None:
+        """Stop a waiter-less prompt without touching another job's: /interrupt
+        only while OUR prompt holds the running slot, targeted /queue delete while
+        pending behind another, no-op once finished."""
+        state = self._queue_state(prompt_id)
+        if state == "running":
+            self.interrupt()
+        elif state == "pending":
+            self.delete_queued(prompt_id)
 
     def free_memory(self, timeout: float = 10.0) -> None:
         """Ask ComfyUI to unload models and free its cache (best-effort)."""

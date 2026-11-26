@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from config import COLORCOMIC_WEIGHTS
-from engines.mcv2_ops import encode_png_bgr
+from engines.image_codec import encode_png_bgr
 from engines.mcv2_enhanced import VRAM_NEED_BYTES
 
 # `core.*` resolves because importing any engines module puts the vendored
@@ -96,6 +96,11 @@ class Mcv2OfficialService:
 
     def resident(self) -> bool:
         return self._colorizer is not None
+
+    def park(self, device: str):
+        """Move the generator and denoiser to ``device``; nothing is forgotten."""
+        if self._colorizer is not None:
+            self._colorizer.to_device(device)
 
     def unload(self):
         if self._colorizer is not None:

@@ -1,0 +1,256 @@
+{
+ "76": {
+  "inputs": {
+   "image": "handbag_white.png"
+  },
+  "class_type": "LoadImage"
+ },
+ "81": {
+  "inputs": {
+   "image": "handbag_white.png"
+  },
+  "class_type": "LoadImage"
+ },
+ "94": {
+  "inputs": {
+   "filename_prefix": "Flux2-Klein",
+   "images": [
+    "92:65",
+    0
+   ]
+  },
+  "class_type": "SaveImage"
+ },
+ "92:70": {
+  "inputs": {
+   "unet_name": "flux-2-klein-4b-nvfp4.safetensors",
+   "weight_dtype": "default"
+  },
+  "class_type": "UNETLoader"
+ },
+ "92:71": {
+  "inputs": {
+   "clip_name": "qwen_3_4b_fp4_flux2.safetensors",
+   "type": "flux2",
+   "device": "default"
+  },
+  "class_type": "CLIPLoader"
+ },
+ "92:72": {
+  "inputs": {
+   "vae_name": "flux2-vae.safetensors"
+  },
+  "class_type": "VAELoader"
+ },
+ "92:74": {
+  "inputs": {
+   "text": "colour, high-quality, high-definition, high-resolution, accuracy, consistency",
+   "clip": [
+    "92:71",
+    0
+   ]
+  },
+  "class_type": "CLIPTextEncode"
+ },
+ "92:86": {
+  "inputs": {
+   "conditioning": [
+    "92:74",
+    0
+   ]
+  },
+  "class_type": "ConditioningZeroOut"
+ },
+ "92:80": {
+  "inputs": {
+   "upscale_method": "bicubic",
+   "megapixels": 0.8,
+   "resolution_steps": 1,
+   "image": [
+    "76",
+    0
+   ]
+  },
+  "class_type": "ImageScaleToTotalPixels"
+ },
+ "92:81": {
+  "inputs": {
+   "image": [
+    "92:80",
+    0
+   ]
+  },
+  "class_type": "GetImageSize"
+ },
+ "92:79:78": {
+  "inputs": {
+   "pixels": [
+    "92:80",
+    0
+   ],
+   "vae": [
+    "92:72",
+    0
+   ]
+  },
+  "class_type": "VAEEncode"
+ },
+ "92:85": {
+  "inputs": {
+   "upscale_method": "bicubic",
+   "megapixels": 0.8,
+   "resolution_steps": 1,
+   "image": [
+    "81",
+    0
+   ]
+  },
+  "class_type": "ImageScaleToTotalPixels"
+ },
+ "92:84:78": {
+  "inputs": {
+   "pixels": [
+    "92:85",
+    0
+   ],
+   "vae": [
+    "92:72",
+    0
+   ]
+  },
+  "class_type": "VAEEncode"
+ },
+ "92:79:77": {
+  "inputs": {
+   "conditioning": [
+    "92:74",
+    0
+   ],
+   "latent": [
+    "92:84:78",
+    0
+   ]
+  },
+  "class_type": "ReferenceLatent"
+ },
+ "92:79:76": {
+  "inputs": {
+   "conditioning": [
+    "92:86",
+    0
+   ],
+   "latent": [
+    "92:84:78",
+    0
+   ]
+  },
+  "class_type": "ReferenceLatent"
+ },
+ "92:62": {
+  "inputs": {
+   "steps": 8,
+   "width": [
+    "92:81",
+    0
+   ],
+   "height": [
+    "92:81",
+    1
+   ]
+  },
+  "class_type": "Flux2Scheduler"
+ },
+ "92:87": {
+  "inputs": {
+   "sigmas": [
+    "92:62",
+    0
+   ],
+   "step": 6
+  },
+  "class_type": "SplitSigmas"
+ },
+ "92:88": {
+  "inputs": {
+   "model": [
+    "92:70",
+    0
+   ]
+  },
+  "class_type": "FluxKVCache"
+ },
+ "92:61": {
+  "inputs": {
+   "sampler_name": "euler"
+  },
+  "class_type": "KSamplerSelect"
+ },
+ "92:63": {
+  "inputs": {
+   "cfg": 1,
+   "model": [
+    "92:70",
+    0
+   ],
+   "positive": [
+    "92:79:77",
+    0
+   ],
+   "negative": [
+    "92:79:76",
+    0
+   ]
+  },
+  "class_type": "CFGGuider"
+ },
+ "92:73": {
+  "inputs": {
+   "noise_seed": 432262096973495
+  },
+  "class_type": "RandomNoise"
+ },
+ "92:64": {
+  "inputs": {
+   "noise": [
+    "92:73",
+    0
+   ],
+   "guider": [
+    "92:63",
+    0
+   ],
+   "sampler": [
+    "92:61",
+    0
+   ],
+   "sigmas": [
+    "92:90",
+    0
+   ],
+   "latent_image": [
+    "92:79:78",
+    0
+   ]
+  },
+  "class_type": "SamplerCustomAdvanced"
+ },
+ "92:65": {
+  "inputs": {
+   "samples": [
+    "92:64",
+    0
+   ],
+   "vae": [
+    "92:72",
+    0
+   ]
+  },
+  "class_type": "VAEDecode"
+ },
+ "92:90": {
+  "class_type": "ManualSigmas",
+  "inputs": {
+   "sigmas": "1, 0"
+  }
+ }
+}

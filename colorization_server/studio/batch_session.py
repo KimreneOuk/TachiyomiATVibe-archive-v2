@@ -8,6 +8,7 @@ studio-wide event shared with /api/cancel.
 """
 import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional, Tuple
@@ -15,19 +16,68 @@ from typing import Any, Dict, Generator, List, Optional, Tuple
 from config import F2_ENCODERS, F2_ENGINES, OUTPUT_BASE_DIR, TEMP_INPUTS_DIR
 from engines.flux2_klein import Flux2KleinEngine, Flux2KleinParams
 from comfy.client import ComfyCancelled
+from pipeline.artifacts import PIPELINE_LEGACY_V0
+from pipeline.dispatch import PipelineUnavailable
+from pipeline.run_snapshot import finalize_snapshot, make_snapshot
 from studio import image_utils, library_manager, steganography
 
-_cancel_event = threading.Event()
+
+class StudioRunGuard:
+    """Single-flight admission for studio batches: one active run, its own
+    cancel event, and a busy fact that survives client disconnects."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._active: threading.Event | None = None
+
+    def admit(self) -> threading.Event | None:
+        """The new run's cancel event, or None while another run is active."""
+        with self._lock:
+            if self._active is not None:
+                return None
+            self._active = threading.Event()
+            return self._active
+
+    def release(self, event: threading.Event) -> None:
+        with self._lock:
+            if self._active is event:
+                self._active = None
+
+    def cancel_active(self) -> bool:
+        with self._lock:
+            if self._active is None:
+                return False
+            self._active.set()
+            return True
+
+    def busy(self) -> bool:
+        with self._lock:
+            return self._active is not None
+
+
+_RUNS = StudioRunGuard()
+
+
+def admit_studio_run() -> threading.Event | None:
+    """Admit one studio batch (the /api/generate 409 gate); None = busy."""
+    return _RUNS.admit()
+
+
+def release_studio_run(event: threading.Event) -> None:
+    _RUNS.release(event)
+
+
+def studio_busy() -> bool:
+    """Server-side idle truth for queue resume: set at admission, cleared when
+    the run's generator finishes or its client disconnects."""
+    return _RUNS.busy()
 
 
 def request_cancel() -> str:
-    """Solicits cancellation of the in-flight studio generation."""
-    _cancel_event.set()
+    """Cancels the ACTIVE studio run only; honest no-op when none is running."""
+    if not _RUNS.cancel_active():
+        return "No hay generación activa que cancelar."
     return "🛑 Cancelando… la imagen actual puede terminar de procesarse antes de detenerse."
-
-
-def _reset_cancel() -> None:
-    _cancel_event.clear()
 
 
 def _engine_key(filename: str, table: dict[str, str], kind: str) -> str:
@@ -38,6 +88,74 @@ def _engine_key(filename: str, table: dict[str, str], kind: str) -> str:
         if fname == filename:
             return key
     raise ValueError(f"unknown {kind} checkpoint: '{filename}'")
+
+
+def _seed_or_none(raw: str | None) -> tuple[int | None, str]:
+    """(seed, error) — empty means random, exactly the shipped default."""
+    raw = (raw or "").strip()
+    if raw == "":
+        return None, ""
+    try:
+        return int(raw), ""
+    except ValueError:
+        return None, f"seed must be an integer (got '{raw}')"
+
+
+def _num_or_none(raw: str | None, cast, label: str) -> tuple[Any, str]:
+    """(value, error) — empty means unset, exactly the v2 no-defaults
+    contract; a malformed value is REJECTED, never silently dropped."""
+    raw = (raw or "").strip()
+    if raw == "":
+        return None, ""
+    try:
+        return cast(raw), ""
+    except ValueError:
+        return None, f"{label} must be a number (got '{raw}')"
+
+
+def studio_preflight(engine, *, pipeline: str, seed: str, steps, cfg, megapixels,
+                     unet_name: Optional[str], encoder_name: Optional[str],
+                     draft_source: str, draft_style: str, draft_refine: bool = False,
+                     evaluations: str = "", strength: str = "",
+                     draft_chroma: str = "", restoration_variant: str = "") -> list[str]:
+    """Validation shared by the studio handler (returns HTTP 400 before the
+    SSE stream exists and before any upload is persisted) and by
+    batch_process (defense in depth). Unknown/unavailable pipelines and
+    invalid settings are rejected here — never after a page is read."""
+    errors: list[str] = []
+    resolved = (pipeline or PIPELINE_LEGACY_V0).strip().lower()
+    resolve = getattr(engine, "resolve", None)
+    if resolve is not None:  # duck-typed: the dispatcher owns availability
+        try:
+            resolve(resolved)
+        except (KeyError, PipelineUnavailable) as exc:
+            errors.append(f"pipeline: {exc}")
+    seed_value, seed_error = _seed_or_none(seed)
+    if seed_error:
+        errors.append(seed_error)
+    eval_value, eval_error = _num_or_none(evaluations, int, "evaluations")
+    chroma_value, chroma_error = _num_or_none(draft_chroma, float, "draft_chroma")
+    if eval_error:
+        errors.append(eval_error)
+    if chroma_error:
+        errors.append(chroma_error)
+    try:
+        engine_key = _engine_key(unet_name or "nvfp4", F2_ENGINES, "diffusion engine")
+        encoder_key = _engine_key(encoder_name or "fp4", F2_ENCODERS, "text encoder")
+    except ValueError as exc:
+        return errors + [str(exc)]
+    probe = Flux2KleinParams(
+        engine=engine_key, encoder=encoder_key,
+        steps=int(steps), megapixels=float(megapixels), cfg=float(cfg),
+        draft_refine=bool(draft_refine),
+        draft_source=(draft_source or "mcv2enh").strip().lower(),
+        draft_style=(draft_style or "neutral").strip().lower(),
+        seed=seed_value, pipeline=resolved,
+        evaluations=eval_value,
+        strength=(strength or "").strip().lower() or None,
+        draft_chroma=chroma_value,
+        restoration_variant=(restoration_variant or "").strip().lower() or None)
+    return errors + probe.errors()
 
 
 def _prepare_session_output_dir(folder_name_input: str, preset_name: str) -> Tuple[Path, str]:
@@ -84,11 +202,92 @@ def batch_process(
     panel_mode: bool = False,
     panel_upscale: bool = False,
     draft_refine: bool = False,
-    draft_source: str = "mcv2official",
+    draft_source: str = "mcv2enh",
     draft_style: str = "neutral",
+    pipeline: str = PIPELINE_LEGACY_V0,
+    seed: str = "",
+    evaluations: str = "",
+    strength: str = "",
+    draft_chroma: str = "",
+    restoration_variant: str = "",
+    *,
+    cancel_event: threading.Event | None = None,
+) -> Generator[Tuple[List[Any], str, Optional[str], Dict[str, Any]], None, None]:
+    """Procesa un lote de imágenes y hace yield del estado tras cada imagen.
+
+    Single-flight: direct callers are admitted here; the /api/generate handler
+    admits earlier (before uploads persist) and passes its event in. A second
+    batch while one is active yields a rejection event, never a shared cancel.
+    """
+    cancel = cancel_event if cancel_event is not None else admit_studio_run()
+    if cancel is None:
+        yield [], "❌ Ya hay una generación en curso: espera a que termine o cancélala.", None, \
+            _stats_dict(0, 0, time.time(), "", "Error")
+        return
+    try:
+        yield from _run_batch(cancel, engine, list_of_images, ref_image_input, prompt_text,
+                              use_ref, folder_name_input, steps, auto_ref_switch, cfg,
+                              megapixels, embed_watermark, use_folder_mode, folder_path_input,
+                              preset_name, output_format, unet_name, encoder_name, panel_mode,
+                              panel_upscale, draft_refine, draft_source, draft_style, pipeline,
+                              seed, evaluations, strength, draft_chroma, restoration_variant)
+    finally:
+        release_studio_run(cancel)
+
+
+def _run_batch(
+    cancel: threading.Event,
+    engine: Flux2KleinEngine,
+    list_of_images: Optional[List[Any]],
+    ref_image_input: Any,
+    prompt_text: str,
+    use_ref: bool,
+    folder_name_input: str,
+    steps: int,
+    auto_ref_switch: bool,
+    cfg: float = 1.0,
+    megapixels: float = 1.0,
+    embed_watermark: bool = False,
+    use_folder_mode: bool = False,
+    folder_path_input: str = "",
+    preset_name: str = "",
+    output_format: str = "png",
+    unet_name: Optional[str] = None,
+    encoder_name: Optional[str] = None,
+    panel_mode: bool = False,
+    panel_upscale: bool = False,
+    draft_refine: bool = False,
+    draft_source: str = "mcv2enh",
+    draft_style: str = "neutral",
+    pipeline: str = PIPELINE_LEGACY_V0,
+    seed: str = "",
+    evaluations: str = "",
+    strength: str = "",
+    draft_chroma: str = "",
+    restoration_variant: str = "",
 ) -> Generator[Tuple[List[Any], str, Optional[str], Dict[str, Any]], None, None]:
     """Procesa un lote de imágenes y hace yield del estado tras cada imagen."""
-    _reset_cancel()
+
+    # Defense in depth: the handler already returned HTTP 400 before any
+    # upload was persisted; repeat here so a bypassed handler still fails
+    # before a single page is read.
+    preflight_errors = studio_preflight(
+        engine, pipeline=pipeline, seed=seed, steps=steps, cfg=cfg,
+        megapixels=megapixels, unet_name=unet_name, encoder_name=encoder_name,
+        draft_source=draft_source, draft_style=draft_style,
+        draft_refine=draft_refine, evaluations=evaluations, strength=strength,
+        draft_chroma=draft_chroma, restoration_variant=restoration_variant)
+    if preflight_errors:
+        yield [], f"❌ Rechazo previo: {'; '.join(preflight_errors)}", None, \
+            _stats_dict(0, 0, time.time(), "", "Error")
+        return
+
+    # Preflight passed, so these parse clean; the v2 fields stay explicit
+    # (None when the form left them empty — no defaults enter the params).
+    eval_value, _ = _num_or_none(evaluations, int, "evaluations")
+    strength_value = (strength or "").strip().lower() or None
+    chroma_value, _ = _num_or_none(draft_chroma, float, "draft_chroma")
+    variant_value = (restoration_variant or "").strip().lower() or None
 
     # --- Recopilar imágenes según el modo ---
     if use_folder_mode and folder_path_input:
@@ -140,7 +339,7 @@ def batch_process(
     done_count = 0
 
     for i, img_file in enumerate(sorted_images):
-        if _cancel_event.is_set():
+        if cancel.is_set():
             yield gallery, "🛑 CANCELADO POR EL USUARIO.", last_saved, _stats_dict(done_count, total, session_start, "", "Cancelado")
             return
 
@@ -154,14 +353,36 @@ def batch_process(
                 steps=int(steps), megapixels=float(megapixels), cfg=float(cfg),
                 panel_mode=bool(panel_mode), panel_upscale=bool(panel_upscale),
                 draft_refine=bool(draft_refine),
-                draft_source=(draft_source or "mcv2official").strip().lower(),
-                draft_style=(draft_style or "neutral").strip().lower())
+                draft_source=(draft_source or "mcv2enh").strip().lower(),
+                draft_style=(draft_style or "neutral").strip().lower(),
+                seed=_seed_or_none(seed)[0],
+                pipeline=(pipeline or PIPELINE_LEGACY_V0).strip().lower(),
+                evaluations=eval_value, strength=strength_value,
+                draft_chroma=chroma_value,
+                restoration_variant=variant_value)
+            page_bytes = Path(img_file.name).read_bytes()
             ref_bytes = Path(current_ref).read_bytes() if current_ref else None
-            engine_meta, img_bytes = engine.run(
-                Path(img_file.name).read_bytes(), params, lambda d, t, label: None,
-                refs=[ref_bytes] if ref_bytes is not None else None)
+            # Immutable per-image snapshot: submitted settings + input hash at
+            # admission; every later SSE event and the gallery carry this
+            # truth-at-send, and late events can never mutate it.
+            snap = make_snapshot(
+                run_id=uuid.uuid4().hex[:8], pipeline=params.pipeline,
+                submitted=dict(vars(params), use_ref=bool(use_ref), auto_ref=bool(auto_ref_switch), ref_path=str(current_ref) if current_ref else ""), image_bytes=page_bytes,
+                ref_bytes=[ref_bytes] if ref_bytes is not None else None)
+            stage: Dict[str, Any] = {"done": 0, "total": 1, "label": "queued"}
 
-            if _cancel_event.is_set():
+            def track(done, total, label):
+                stage.update(done=done, total=total, label=label)
+
+            run_started = time.time()
+            engine_meta, img_bytes = engine.run(
+                page_bytes, params, track,
+                refs=[ref_bytes] if ref_bytes is not None else None)
+            snap = finalize_snapshot(
+                snap, meta=engine_meta, terminal_status="done",
+                wall_secs=round(time.time() - run_started, 2))
+
+            if cancel.is_set():
                 break
 
             if img_bytes:
@@ -182,8 +403,11 @@ def batch_process(
                 gallery.append({
                     "output": str(save_path),
                     "original": str(img_file.name),
+                    "reference": str(current_ref) if current_ref else "",
                     "name": save_path.name,
                     "stages": (engine_meta or {}).get("draft", {}).get("stages") or [],
+                    "run": snap,  # immutable settings/seed/fingerprint snapshot
+                    "artifacts": (engine_meta or {}).get("artifacts"),
                 })
 
                 if auto_ref_switch:
@@ -194,13 +418,13 @@ def batch_process(
                        _stats_dict(done_count, total, session_start, original_name, "Guardado"))
 
         except ComfyCancelled:
-            _cancel_event.set()
+            cancel.set()
             break
         except Exception as exc:
             yield (gallery, f"❌ Error en {original_name}:\n{exc}", last_saved,
                    _stats_dict(done_count, total, session_start, original_name, "Error"))
 
-    status = "cancelado" if _cancel_event.is_set() else "completado"
+    status = "cancelado" if cancel.is_set() else "completado"
     total_elapsed_secs = int(time.time() - session_start)
     total_duration_str = _format_duration(total_elapsed_secs)
     avg_per_image = (total_elapsed_secs / done_count) if done_count > 0 else 0
@@ -217,20 +441,28 @@ def batch_process(
         "Completed At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     })
 
-    library_manager.add_history_entry(
-        session_name=safe_folder,
-        input_source=input_source if use_folder_mode else "archivos_sueltos",
-        output_folder=str(target_dir),
-        num_images=done_count,
-        status=status,
-    )
+    try:
+        library_manager.add_history_entry(
+            session_name=safe_folder,
+            input_source=input_source if use_folder_mode else "archivos_sueltos",
+            output_folder=str(target_dir),
+            num_images=done_count,
+            status=status,
+        )
+    except (OSError, ValueError) as exc:
+        # Session bookkeeping must not fail a completed generation (same
+        # contract as RunArtifacts capture): report persistent storage failures
+        # in the final SSE status after bounded retries are exhausted.
+        history_note = f" (aviso: historial no guardado — {exc})"
+    else:
+        history_note = ""
 
     final = (
         f"🛑 CANCELADO POR EL USUARIO — {done_count}/{total} imágenes (Tiempo: {total_duration_str})"
-        if _cancel_event.is_set()
+        if cancel.is_set()
         else f"✨ COMPLETADO — {done_count}/{total} imágenes en {total_duration_str} → {target_dir}"
     )
-    yield gallery, final, last_saved, _stats_dict(done_count, total, session_start, "", "Finalizado" if not _cancel_event.is_set() else "Cancelado")
+    yield gallery, final + history_note, last_saved, _stats_dict(done_count, total, session_start, "", "Finalizado" if not cancel.is_set() else "Cancelado")
 
 
 def _format_duration(seconds: int) -> str:

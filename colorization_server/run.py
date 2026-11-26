@@ -9,7 +9,6 @@ import argparse
 import os
 import socket
 import sys
-import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,8 +24,9 @@ from api.phone_api import PhoneApi
 from api.studio_api import StudioApi, studio_lifespan
 from comfy.client import ComfyUIClient
 from comfy.supervisor import ComfyUISupervisor
-from config import RUNS_DIR, SERVICE_BIND, SERVICE_PORT
+from config import MAX_PAGE_BYTES, RUNS_DIR, SERVICE_BIND, SERVICE_PORT
 from engines.registry import EngineRegistry
+from studio.batch_session import studio_busy
 
 
 def _is_private_ip(ip: str) -> bool:
@@ -62,6 +62,29 @@ def _styles_json() -> list[dict]:
     return all_styles_json()
 
 
+def _mount_cast(app: FastAPI) -> None:
+    """Cast API: CPU-only v3 analysis/hint surface; generation stays gated.
+
+    Registered ahead of the studio UI mount so route order keeps /api/cast
+    reachable; mask cache cap is env-tunable bytes (eviction answers 410).
+    """
+    from api.cast_api import CastApi
+
+    def _env_int(name: str, default: int) -> int:
+        try:
+            return max(1, int(os.getenv(name, str(default))))
+        except (TypeError, ValueError):
+            return default
+
+    CastApi(
+        analysis_cache_bytes=_env_int("LAN_CAST_ANALYSIS_CACHE_BYTES", 256 * 1024 * 1024),
+        max_decoded_pixels=_env_int("LAN_CAST_MAX_DECODED_PIXELS", 40_000_000),
+        max_upload_bytes=_env_int("LAN_CAST_MAX_UPLOAD_BYTES", MAX_PAGE_BYTES),
+        max_json_bytes=_env_int("LAN_CAST_MAX_JSON_BYTES", 2 * 1024 * 1024),
+        max_regions=_env_int("LAN_CAST_MAX_REGIONS", 512),
+    ).register(app)
+
+
 def build() -> tuple[FastAPI, ComfyUISupervisor]:
     app = FastAPI(title="Unified colorization service — phone gateway + MCT2 studio",
                   lifespan=studio_lifespan)
@@ -72,63 +95,64 @@ def build() -> tuple[FastAPI, ComfyUISupervisor]:
     if os.getenv("CS_MOCK_ENGINES"):  # e2e suite: no models, no ComfyUI child
         from api.bench_api import BenchApi
         from engines.mock import mock_aux, mock_engines, mock_parsers
+        from pipeline.artifacts import PIPELINE_LEGACY_V0, PIPELINE_V1
+        from pipeline.clean_post import run_pipeline_v1
+        from pipeline.dispatch import PipelineDispatcher
 
         parsers = mock_parsers()
-        registry = EngineRegistry(mock_engines(), aux=mock_aux())
+        engine_entries = mock_engines()
+        registry = EngineRegistry(engine_entries, aux=mock_aux())
+        # Mock build exercises the same dispatch seam as the real one, so
+        # integration tests cannot diverge from production routing.
+        dispatcher = PipelineDispatcher()
+        mock_flux = engine_entries["flux2klein"]["service"]
+        dispatcher.register(
+            PIPELINE_LEGACY_V0,
+            lambda img, p, prog, refs=None: registry.run_serialized(
+                mock_flux.run, img, p, prog, refs=refs))
+        dispatcher.register(
+            PIPELINE_V1,
+            lambda img, p, prog, refs=None: registry.run_serialized(
+                run_pipeline_v1, mock_flux, img, p, prog, refs=refs))
+        engine_entries["flux2klein"]["run"] = dispatcher.run
         store = JobStore(registry=registry)
         PhoneApi(store, registry, styles, parsers).register(app)
         _mount_shared(app, registry, store)
         BenchApi(store, registry, parsers).register(app)
+        _mount_cast(app)
         return app, supervisor
 
     from api.bench_api import BenchApi
     from engines.depth_shader import DepthShaderService
+    from engines.draft_service import DraftService
     from engines.flux2_klein import Flux2KleinEngine, Flux2KleinParams, parse_flux2_params
+    from engines.flux3_pdd import Flux3PddEngine, Flux3PddParams, parse_flux3_params
     from engines.mangalight import MangaLightParams, MangaLightService, parse_mangalight_params
     from engines.mcv2_enhanced import Mcv2EnhParams, Mcv2EnhService, parse_mcv2enh_params
     from engines.mcv2_official import Mcv2OfficialParams, Mcv2OfficialService, parse_mcv2official_params
-    from engines.mcv2_ops import encode_png_bgr
+    from pipeline.artifacts import PIPELINE_LEGACY_V0, PIPELINE_V1
+    from pipeline.clean_post import run_pipeline_v1
+    from pipeline.dispatch import PipelineDispatcher
     from pipeline.panel_studio import PanelStudioService
 
     panel_studio = PanelStudioService()
     mcv2official = Mcv2OfficialService()
     mcv2enh = Mcv2EnhService()
 
-    def _stage_writer(stamp: str, label: str, png: bytes, stages: list) -> None:
-        name = f"draftstages_{stamp}_{label}.png"
-        (RUNS_DIR / name).write_bytes(png)
-        stages.append({"label": label, "url": f"/runs/{name}"})
+    draft_service = DraftService(mcv2official, mcv2enh, runs_dir=RUNS_DIR)
+    engine = Flux2KleinEngine(
+        client,
+        panel_detector=panel_studio.detect,
+        panel_upscaler=panel_studio.upscale,
+        draft_providers=draft_service.providers,
+    )
+    draft_service.make_room = engine.make_room
 
-    def mcv2_draft(image_bytes: bytes, progress, params) -> tuple[bytes, dict]:
-        # draft recipe stays fixed: defaults = FFDNet sigma 15, infer size 768
-        stamp, stages = uuid.uuid4().hex[:8], []
-
-        def sink(label: str, bgr) -> None:
-            _stage_writer(stamp, label, encode_png_bgr(bgr), stages)
-
-        meta, png = mcv2official.run(image_bytes, Mcv2OfficialParams(), progress,
-                                     stage_sink=sink)
-        meta["stages"] = stages
-        return png, meta
-
-    def mcv2enh_draft(image_bytes: bytes, progress, params) -> tuple[bytes, dict]:
-        # whole-page draft preset (panel detector module/weights were never
-        # ported; standard quality would crash into that missing import)
-        stamp, stages = uuid.uuid4().hex[:8], []
-        style = getattr(params, "draft_style", "neutral")
-        meta, png = mcv2enh.run(image_bytes,
-                                Mcv2EnhParams(quality="draft", style=style), progress)
-        _stage_writer(stamp, "mcv2enh_draft", png, stages)
-        meta["stages"] = stages
-        return png, meta
-
-    engine = Flux2KleinEngine(client, panel_detector=panel_studio.detect,
-                              panel_upscaler=panel_studio.upscale,
-                              draft_providers={"mcv2official": mcv2_draft,
-                                               "mcv2enh": mcv2enh_draft})
+    flux3_engine = Flux3PddEngine(client)
     mangalight = MangaLightService()
     depth = DepthShaderService()
 
+    dispatcher = PipelineDispatcher()
     engines = {
         "mcv2enh": {
             "run": mcv2enh.run,
@@ -158,7 +182,7 @@ def build() -> tuple[FastAPI, ComfyUISupervisor]:
             "service": mangalight,
         },
         "flux2klein": {
-            "run": engine.run,
+            "run": dispatcher.run,
             "parse": parse_flux2_params,
             "rebuild": lambda d: Flux2KleinParams(**d),
             "resident": engine.resident,
@@ -170,13 +194,32 @@ def build() -> tuple[FastAPI, ComfyUISupervisor]:
             "proxy": True,
         },
     }
+    engines["flux3pdd"] = {
+        "run": flux3_engine.run, "parse": parse_flux3_params,
+        "rebuild": lambda d: Flux3PddParams(**d),
+        "resident": flux3_engine.resident, "estimate_mb": flux3_engine.estimate_mb,
+        "unload": flux3_engine.unload, "service": flux3_engine, "proxy": True,
+    }
     registry = EngineRegistry(engines, aux={
         "depth": {"resident": depth.resident, "estimate_mb": depth.estimate_mb,
                   "unload": depth.unload, "service": depth},
     })
+    # Enforced serialization: studio bypasses JobStore, so EVERY flux run
+    # (queued or studio) takes the registry exec lock here — this is what
+    # makes the shared engine/draft/MCV2 state safe. Do not assume, enforce.
+    # (Registry uses RLock, so JobStore's outer run_serialized re-enters.)
+    dispatcher.register(
+        PIPELINE_LEGACY_V0,
+        lambda img, p, prog, refs=None: registry.run_serialized(
+            engine.run, img, p, prog, refs=refs))
+    dispatcher.register(
+        PIPELINE_V1,
+        lambda img, p, prog, refs=None: registry.run_serialized(
+            run_pipeline_v1, engine, img, p, prog, refs=refs))
     store = JobStore(registry=registry)
 
     parsers = {"mcv2enh": parse_mcv2enh_params, "flux2klein": parse_flux2_params,
+               "flux3pdd": parse_flux3_params,
                "mcv2official": parse_mcv2official_params,
                "mangalight": parse_mangalight_params}
     PhoneApi(store, registry, styles, parsers).register(app)
@@ -184,7 +227,10 @@ def build() -> tuple[FastAPI, ComfyUISupervisor]:
     # shadow every route registered after it (Starlette matches in order)
     _mount_shared(app, registry, store)
     BenchApi(store, registry, parsers).register(app)
-    StudioApi(engine, client).register(app)
+    _mount_cast(app)
+    # Studio drives the dispatcher, not the raw engine: run() resolves the
+    # pipeline, resolve() powers the preflight; lifecycle stays on the engine
+    StudioApi(dispatcher, client).register(app)
     return app, supervisor
 
 
@@ -194,8 +240,11 @@ def _mount_shared(app: FastAPI, registry: EngineRegistry, store: JobStore) -> No
 
     @app.get("/api/health")
     def health():
+        # busy spans every generation surface: phone/bench jobs hold
+        # registry.busy, studio SSE batches hold the run guard instead.
         return {"engines": registry.engines_health(),
-                "queue_depth": store.queue_depth()}
+                "queue_depth": store.queue_depth(),
+                "busy": bool(registry.busy or store.in_flight() > 0 or studio_busy())}
 
     @app.post("/api/unload/{engine}")
     def unload_engine(engine: str):

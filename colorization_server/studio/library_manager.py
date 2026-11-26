@@ -2,14 +2,18 @@
 library_manager.py — Gestión de biblioteca, historial, favoritos y respaldos
 """
 import json
+import errno
 import os
 import shutil
 import tempfile
+import threading
+import time
 import uuid
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Any, Tuple, Optional
+from typing import Iterator, List, Dict, Any, Tuple, Optional
 
 from config import (
     BACKUP_DIR,
@@ -21,30 +25,108 @@ from config import (
 )
 
 
-def _load_json(filepath: Path, default: Any = None) -> Any:
-    if default is None:
-        default = []
-    if filepath.exists():
-        try:
-            with open(filepath, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except (json.JSONDecodeError, IOError):
-            pass
-    return default
+_JSON_THREAD_LOCK = threading.RLock()
+_JSON_LOCK_TIMEOUT = 5.0
+_JSON_LOCK_POLL = 0.025
+_REPLACE_RETRY_DELAYS = (0.025, 0.05, 0.1, 0.2)
+_WINDOWS_SHARING_ERRORS = {5, 32, 33}
 
 
-def _save_json(filepath: Path, data: Any) -> None:
-    """Guarda datos JSON de forma atómica para evitar corrupción."""
+def _lock_is_busy(exc: OSError) -> bool:
+    return (getattr(exc, "winerror", None) in _WINDOWS_SHARING_ERRORS or
+            exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK))
+
+
+@contextmanager
+def _json_file_lock(filepath: Path) -> Iterator[None]:
+    """Serialize local threads and cooperating processes for one JSON file."""
+    filepath = Path(filepath)
     filepath.parent.mkdir(parents=True, exist_ok=True)
-    temp_fd, temp_path = tempfile.mkstemp(dir=str(filepath.parent), prefix=".tmp_json_")
+    lock_path = filepath.with_name(f".{filepath.name}.lock")
+    # Keep this sidecar stable; deleting it can split process locks across inodes.
+    with _JSON_THREAD_LOCK, open(lock_path, "a+b") as lock_file:
+        lock_file.seek(0, os.SEEK_END)
+        if lock_file.tell() == 0:
+            lock_file.write(b"\0")
+            lock_file.flush()
+
+        deadline = time.monotonic() + _JSON_LOCK_TIMEOUT
+        while True:
+            lock_file.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if not _lock_is_busy(exc):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"timed out acquiring JSON lock '{lock_path}'") from exc
+                time.sleep(min(_JSON_LOCK_POLL, remaining))
+
+        try:
+            yield
+        finally:
+            lock_file.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def _read_json_unlocked(filepath: Path, default: Any) -> Any:
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def _replace_json_file(temp_path: str, filepath: Path) -> None:
+    for delay in (*_REPLACE_RETRY_DELAYS, None):
+        try:
+            os.replace(temp_path, str(filepath))
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in _WINDOWS_SHARING_ERRORS or delay is None:
+                raise
+            time.sleep(delay)
+
+
+def _write_json_unlocked(filepath: Path, data: Any) -> None:
+    filepath.parent.mkdir(parents=True, exist_ok=True)
+    temp_fd, temp_path = tempfile.mkstemp(
+        dir=str(filepath.parent), prefix=f".{filepath.name}.", suffix=".tmp")
     try:
         with os.fdopen(temp_fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
-        os.replace(temp_path, str(filepath))
+        _replace_json_file(temp_path, filepath)
     except Exception:
         if os.path.exists(temp_path):
             os.unlink(temp_path)
         raise
+
+
+def _load_json(filepath: Path, default: Any = None) -> Any:
+    if default is None:
+        default = []
+    filepath = Path(filepath)
+    with _json_file_lock(filepath):
+        return _read_json_unlocked(filepath, default)
+
+
+def _save_json(filepath: Path, data: Any) -> None:
+    """Guarda datos JSON de forma atómica para evitar corrupción."""
+    filepath = Path(filepath)
+    with _json_file_lock(filepath):
+        _write_json_unlocked(filepath, data)
 
 
 def load_history() -> List[Dict[str, Any]]:
@@ -63,19 +145,23 @@ def add_history_entry(
     status: str = "completado",
 ) -> Dict[str, Any]:
     """Añade una entrada al historial y la devuelve."""
-    history = load_history()
-    entry = {
-        "id": str(uuid.uuid4())[:8],
-        "session_name": session_name,
-        "input_source": input_source,
-        "output_folder": output_folder,
-        "num_images": num_images,
-        "status": status,
-        "timestamp": datetime.now().isoformat(),
-        "date_display": datetime.now().strftime("%Y-%m-%d %H:%M"),
-    }
-    history.insert(0, entry)
-    save_history(history)
+    with _json_file_lock(HISTORY_FILE):
+        history = _read_json_unlocked(HISTORY_FILE, [])
+        if not isinstance(history, list):
+            raise ValueError(f"history JSON must be a list: {HISTORY_FILE}")
+        now = datetime.now()
+        entry = {
+            "id": str(uuid.uuid4())[:8],
+            "session_name": session_name,
+            "input_source": input_source,
+            "output_folder": output_folder,
+            "num_images": num_images,
+            "status": status,
+            "timestamp": now.isoformat(),
+            "date_display": now.strftime("%Y-%m-%d %H:%M"),
+        }
+        history.insert(0, entry)
+        _write_json_unlocked(HISTORY_FILE, history)
     return entry
 
 

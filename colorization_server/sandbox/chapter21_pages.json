@@ -1,0 +1,65 @@
+{
+  "seed": 42,
+  "ref_path": "C:/Users/ADMIN/Documents/Coding Related/tachiyomiATVIBE/npu_route/calibration/rawkuma/osananajimi-ga-hoshii-to-tsubuyaitara-yoku-issho-ni-asobu-onna-tomodachi-no-yousu-ga-hen-ni-natta-nda-ga/chapter-21.432933/001.jpg",
+  "config": {
+    "pipeline": "legacy_v0",
+    "engine": "nvfp4",
+    "encoder": "fp4",
+    "steps": 2,
+    "megapixels": 1.0,
+    "cfg": 1.0,
+    "draft_refine": true,
+    "draft_source": "mcv2enh",
+    "draft_style": "neutral",
+    "kv_cache": false,
+    "panel_mode": false,
+    "capture_raw": true
+  },
+  "pages": [
+    {
+      "page_id": "ch21_p005",
+      "scan_path": "C:/Users/ADMIN/Documents/Coding Related/tachiyomiATVIBE/npu_route/calibration/rawkuma/osananajimi-ga-hoshii-to-tsubuyaitara-yoku-issho-ni-asobu-onna-tomodachi-no-yousu-ga-hen-ni-natta-nda-ga/chapter-21.432933/005.jpg",
+      "crops": [
+        { "label": "char_detail", "x": 660, "y": 140, "w": 240, "h": 240 },
+        { "label": "screentone_halo", "x": 100, "y": 1280, "w": 240, "h": 240 },
+        { "label": "ink_bubble", "x": 260, "y": 180, "w": 240, "h": 240 }
+      ]
+    },
+    {
+      "page_id": "ch21_p015",
+      "scan_path": "C:/Users/ADMIN/Documents/Coding Related/tachiyomiATVIBE/npu_route/calibration/rawkuma/osananajimi-ga-hoshii-to-tsubuyaitara-yoku-issho-ni-asobu-onna-tomodachi-no-yousu-ga-hen-ni-natta-nda-ga/chapter-21.432933/015.jpg",
+      "crops": [
+        { "label": "char_detail", "x": 80, "y": 320, "w": 240, "h": 240 },
+        { "label": "screentone_halo", "x": 100, "y": 40, "w": 240, "h": 240 },
+        { "label": "ink_bubble", "x": 700, "y": 980, "w": 240, "h": 240 }
+      ]
+    },
+    {
+      "page_id": "ch21_p020",
+      "scan_path": "C:/Users/ADMIN/Documents/Coding Related/tachiyomiATVIBE/npu_route/calibration/rawkuma/osananajimi-ga-hoshii-to-tsubuyaitara-yoku-issho-ni-asobu-onna-tomodachi-no-yousu-ga-hen-ni-natta-nda-ga/chapter-21.432933/020.jpg",
+      "crops": [
+        { "label": "char_detail", "x": 120, "y": 1040, "w": 240, "h": 240 },
+        { "label": "screentone_halo", "x": 140, "y": 760, "w": 240, "h": 240 },
+        { "label": "ink_bubble", "x": 320, "y": 140, "w": 240, "h": 240 }
+      ]
+    },
+    {
+      "page_id": "ch21_p021",
+      "scan_path": "C:/Users/ADMIN/Documents/Coding Related/tachiyomiATVIBE/npu_route/calibration/rawkuma/osananajimi-ga-hoshii-to-tsubuyaitara-yoku-issho-ni-asobu-onna-tomodachi-no-yousu-ga-hen-ni-natta-nda-ga/chapter-21.432933/021.png",
+      "crops": [
+        { "label": "char_detail", "x": 280, "y": 260, "w": 240, "h": 240 },
+        { "label": "screentone_halo", "x": 300, "y": 920, "w": 240, "h": 240 },
+        { "label": "ink_bubble", "x": 840, "y": 960, "w": 240, "h": 240 }
+      ]
+    },
+    {
+      "page_id": "ch21_p024",
+      "scan_path": "C:/Users/ADMIN/Documents/Coding Related/tachiyomiATVIBE/npu_route/calibration/rawkuma/osananajimi-ga-hoshii-to-tsubuyaitara-yoku-issho-ni-asobu-onna-tomodachi-no-yousu-ga-hen-ni-natta-nda-ga/chapter-21.432933/024.jpg",
+      "crops": [
+        { "label": "char_detail", "x": 660, "y": 1140, "w": 240, "h": 240 },
+        { "label": "screentone_halo", "x": 100, "y": 400, "w": 240, "h": 240 },
+        { "label": "ink_bubble", "x": 360, "y": 680, "w": 240, "h": 240 }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick draft</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Quick draft</h1>
+    <p id="recipe" class="sub"></p>
+  </div>
+  <div id="engine" class="chip">Loading&hellip;</div>
+</header>
+
+<div class="toolbar">
+  <button id="pick" class="primary">Choose images</button>
+  <span class="hint">or drop pages anywhere</span>
+  <label class="sat">Saturation
+    <input id="sat" type="range" min="0" max="100" step="1" aria-label="Saturation">
+    <output id="satOut">50%</output>
+  </label>
+  <span class="spacer"></span>
+  <span id="notice" class="notice" role="status"></span>
+  <button id="clear" title="Remove drafted and failed pages from the list">Clear finished</button>
+  <button id="saveAll" class="primary" disabled>Save all</button>
+</div>
+
+<main>
+  <section id="list" class="list" aria-label="Pages"></section>
+  <section class="viewer">
+    <div id="empty" class="empty">
+      <p class="big">No pages yet</p>
+      <p>Choose images or drop them here.<br>Each one is drafted as soon as it arrives.</p>
+    </div>
+    <div id="viewer" hidden>
+      <div class="ba" id="ba">
+        <img id="after" alt="Draft">
+        <div class="ba-top"><img id="before" alt="Original page"></div>
+        <div class="ba-handle" aria-hidden="true"></div>
+        <span class="tag tag-original">Original</span>
+        <span class="tag tag-draft">Draft</span>
+        <span class="tag tag-pending">Drafting&hellip;</span>
+      </div>
+      <div class="caption">
+        <div id="meta" class="meta"></div>
+        <button id="saveOne" class="primary" disabled>Save to Downloads</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">Saved files go to <span id="outFolder"></span>. Nothing is ever overwritten.</footer>
+
+<div id="drop" class="drop" hidden>Drop to draft</div>
+<input id="file" type="file" accept="image/*" multiple hidden>
+<script src="/static/app.js"></script>
+</body>
+</html>

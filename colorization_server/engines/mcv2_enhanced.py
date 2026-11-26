@@ -23,22 +23,24 @@ Bench deltas vs upstream (each disclosed verbatim in run meta):
 - sessions are keyed per upload (chapter = same document), not global.
 """
 import dataclasses
-import gc
 import hashlib
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import cv2
 import numpy as np
 
 from config import COLORCOMIC_DIR, COLORCOMIC_WEIGHTS
-from engines.image_codec import encode_png_bgr
+from engines import clip_device
+from engines.image_codec import encode_png_bgr, scale_chroma
 
 WEIGHTS_DIR = COLORCOMIC_WEIGHTS
 
+from core.masks import bubble_mask, gutter_mask  # noqa: E402
 from core.ml_colorizer import MangaColorizer  # noqa: E402
 from core.presets import get_quality, get_style  # noqa: E402
 from core.quality_score import evaluate as evaluate_quality  # noqa: E402
@@ -81,7 +83,7 @@ class Mcv2EnhParams:
     consistency: bool = True       # cross-run chroma anchor + character memory
     chain: bool = False            # continue the most recent session (chapter pages)
     reset_session: bool = False
-    ref_hints: list | None = None  # Reference character hint points [(xn, yn, (r, g, b), patch_size)]
+    ref_hints: list | None = None  # palette hints (cover_hints.HintPoint), added to the page's own
     stage_inspection: bool = False
     single_panel: bool = False
 
@@ -166,13 +168,15 @@ def _override_style(style_key: str, p: Mcv2EnhParams):
     return dataclasses.replace(s, **changes) if changes else s
 
 
-def _apply_chroma_scale(image_bgr: np.ndarray, factor: float) -> np.ndarray:
-    """Linear chroma reduction toward gray — the bench path for vibrance < 1
-    (upstream's guard skips factors below 1.0 entirely)."""
-    lab = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-    lab[:, :, 1] = 128.0 + (lab[:, :, 1] - 128.0) * factor
-    lab[:, :, 2] = 128.0 + (lab[:, :, 2] - 128.0) * factor
-    return cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+class HintPoint(NamedTuple):
+    """Hint that lands as a square patch with the ink carved out of it
+    (a plain 3-tuple stays the upstream dot and may sit on ink)."""
+    x: float                              # page-normalized
+    y: float
+    rgb: tuple[int, int, int]
+    patch: int                            # patch side, in model-grid pixels
+    label: str | None = None
+    mask: np.ndarray | None = None
 
 
 class _EnhColorizer(MangaColorizer):
@@ -213,7 +217,6 @@ class _EnhColorizer(MangaColorizer):
         """Remap page-normalized hint points (3-tuple or 4-tuple) into panel-normalized coords."""
         if not hint_points:
             return None
-        from ref_character_consistency import HintPoint
         remapped = []
         for pt in hint_points:
             if len(pt) >= 4:
@@ -263,7 +266,6 @@ class _EnhColorizer(MangaColorizer):
         # Compute ink, bubble, and gutter exclusion mask on model grid if lineart_rgb is provided
         ink_grid = None
         if lineart_rgb is not None:
-            from ref_character_consistency import bubble_mask, gutter_mask
             gray_in = cv2.cvtColor(lineart_rgb, cv2.COLOR_RGB2GRAY)
             gray_grid = cv2.resize(gray_in, (rw, rh), interpolation=cv2.INTER_AREA)
             ink_m = (gray_grid < 60)  # Strong ink threshold on model grid
@@ -400,7 +402,6 @@ class _EnhColorizer(MangaColorizer):
                         is_4 = False
                     px, py = xn * page_w, yn * page_h
                     if x <= px < x + use_w and y <= py < y + use_h:
-                        from ref_character_consistency import HintPoint
                         lbl = getattr(pt, "label", None)
                         msk = getattr(pt, "mask", None)
                         if msk is not None and isinstance(msk, np.ndarray) and msk.ndim == 2:
@@ -572,6 +573,12 @@ class Mcv2EnhService:
     def resident(self) -> bool:
         return self._colorizer is not None
 
+    def park(self, device: str):
+        """Move generator, denoiser and CLIP to ``device``; nothing is forgotten."""
+        if self._colorizer is not None:
+            self._colorizer.to_device(device)
+        clip_device.park(device)
+
     def unload(self):
         """Drop generator + denoiser + CLIP + sessions; reload is lazy."""
         if self._colorizer is not None:
@@ -580,28 +587,7 @@ class Mcv2EnhService:
         self._panel_detector = None
         self._sessions.clear()
         self._last_raw_generator = None
-        try:
-            from core import region_classifier as _rc
-
-            shared = getattr(_rc, "_shared_classifier", None)
-            if shared is not None:
-                shared._model = None  # drop CLIP vision+text towers
-                _rc._shared_classifier = None
-            from core import character_memory as _cm
-
-            if getattr(_cm, "_CLIP_MODEL", None) is not None:
-                _cm._CLIP_MODEL = None
-                _cm._CLIP_PROCESSOR = None
-        except Exception:
-            pass
-        gc.collect()
-        try:
-            import torch
-
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
+        clip_device.drop()
 
     # -- main ---------------------------------------------------------------
 
@@ -740,7 +726,7 @@ class Mcv2EnhService:
 
         sat_label = s.saturation_boost
         if 0.0 < p.saturation < 1.0:
-            result = _apply_chroma_scale(result, p.saturation)
+            result = scale_chroma(result, p.saturation)
             sat_label = f"{p.saturation} (linear reduction, preset boost bypassed)"
 
         # 4. cross-run chroma anchor + per-character memory (session state)

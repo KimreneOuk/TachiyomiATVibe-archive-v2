@@ -14,6 +14,7 @@ from config import MAX_PAGE_BYTES
 from engines.depth_shader import parse_depth_params
 from engines.mcv2_enhanced import STYLES
 from engines.registry import EngineRegistry
+from pipeline.artifacts import pipelines_catalog
 
 # Depth shading is a shared post-pass for any bench engine (JobStore seam).
 DEPTH_PARAMS = [
@@ -88,14 +89,27 @@ BENCH_CATALOG = {
              "min": 1, "max": 4, "step": 1, "default": 2},
             {"key": "f2_megapixels", "label": "Megapixels", "type": "range",
              "min": 0.5, "max": 2.0, "step": 0.1, "default": 1.0},
-            {"key": "f2_draft_refine", "label": "Draft refine (FFDNet+MCV2)", "type": "toggle",
+            {"key": "f2_seed", "label": "Seed (empty = random)", "type": "text", "default": ""},
+            {"key": "f2_draft_refine", "label": "Draft refine (MCV2 draft, then FLUX recolours it)", "type": "toggle",
              "default": False},
             {"key": "f2_draft_source", "label": "Draft source", "type": "select",
-             "default": "mcv2official", "options": ["mcv2official", "mcv2enh"]},
+             "default": "mcv2enh", "options": ["mcv2official", "mcv2enh"]},
             {"key": "f2_draft_style", "label": "Draft style (enhanced)", "type": "select",
              "default": "neutral", "options": list(STYLES)},
+            {"key": "f2_kv_cache", "label": "KV cache (refine)", "type": "toggle", "default": False},
             {"key": "f2_panel_mode", "label": "Panel mode", "type": "toggle", "default": False},
             {"key": "f2_panel_upscale", "label": "Panel upscale", "type": "toggle", "default": False},
+            {"key": "f2_pipeline", "label": "Pipeline", "type": "select",
+             "default": "legacy_v0", "options": ["legacy_v0", "pipeline_v1", "pipeline_v2", "pipeline_v3"]},
+            {"key": "f2_capture_raw", "label": "Capture raw stages", "type": "toggle", "default": True},
+            {"key": "f2_evaluations", "label": "V2 evaluations (pipeline_v2 only)",
+             "type": "text", "default": ""},
+            {"key": "f2_strength", "label": "V2 strength: native | native_grid:N | sigma:x",
+             "type": "text", "default": ""},
+            {"key": "f2_draft_chroma", "label": "V2 draft chroma 0.0-1.0",
+             "type": "text", "default": ""},
+            {"key": "f2_restoration_variant", "label": "V1 restoration variant (pipeline_v1 only)",
+             "type": "text", "default": ""},
         ],
     },
 }
@@ -128,7 +142,8 @@ class BenchApi:
                 "warm": bool(state.get("warm")) if state.get("warm") is not None else bool(state.get("resident")),
                 "estimate_mb": state.get("estimate_mb", 0),
             })
-        return {"engines": engines, "depth_params": DEPTH_PARAMS,
+        return {"engines": engines, "pipelines": pipelines_catalog(),
+                "depth_params": DEPTH_PARAMS,
                 "queue_depth": self._store.queue_depth(),
                 "queue_max": self._store.queue_max}
 

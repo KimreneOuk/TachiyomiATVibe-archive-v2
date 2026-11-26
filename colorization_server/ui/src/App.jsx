@@ -1,77 +1,47 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Wand2, BookOpen, Library, Database, ShieldCheck, FlaskConical,
-  Moon, Sun, Play, Square, Image as ImageIcon, Sparkles, FolderUp,
-  Layers, ChevronRight, ChevronLeft, X,
-  Clock, Hourglass, Check, CheckCircle2, Zap, Scale, Palette,
-  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, List, LayoutGrid, Award, Globe
+  Moon, Sun, Globe, PanelLeftOpen, PanelRightOpen
 } from 'lucide-react';
 
-import BeforeAfterSlider from './components/BeforeAfterSlider';
-import PaletteExtractor from './components/PaletteExtractor';
 import MangaReaderView from './components/MangaReaderView';
 import LibraryView from './components/LibraryView';
 import BackupView from './components/BackupView';
 import WatermarkView from './components/WatermarkView';
 import BenchView from './components/BenchView';
+import AssetDrawer from './components/studio/AssetDrawer';
+import PipelineConfigSidebar from './components/studio/PipelineConfigSidebar';
+import ComparisonCanvas from './components/studio/ComparisonCanvas';
+import BatchProgressFloating from './components/studio/BatchProgressFloating';
+import BottomDock from './components/studio/BottomDock';
+import GalleryStrip from './components/studio/GalleryStrip';
+import { MeasuredStageDurations, UnavailableStages } from './components/studio/StageMetrics';
+import ConfigTabsBar from './components/studio/ConfigTabsBar';
+import { useDockLayout } from './components/studio/useDockLayout';
+import { isTerminalSseError, readSseStream } from './components/studio/sse_parser';
+import { resolveRebuildFile, resolvePredecessorReference } from './components/studio/rebuild_resolver';
+import { mergeGalleryEvents, galleryItemsMatch } from './components/studio/gallery_merge';
+import { computeSha256Hex } from './components/studio/crypto_utils';
+import {
+  parseRestorationCatalog,
+} from './components/studio/restoration_variant';
+import {
+  buildJobFormData, buildJobRecord, buildRunSnapshotConfig, releaseJobSources,
+  duplicateTab, initialTabs, removeTab, renameTab, restoreConfigFromSnapshot,
+  updateTabConfig, validateConfigForQueue,
+} from './components/studio/config_tabs';
+import {
+  clearFinishedJobs, confirmJobCancelled, confirmServerIdle, createQueueState,
+  enqueueJobs, hasUnconfirmedStop, markJobDone, markJobFailed, markJobRunning,
+  markRebuildDetached, nextPendingJob, removePendingJob, requestCancel,
+  retryJob, resumeQueue, skipJob,
+} from './components/studio/queue_runner';
+import { describeGenerateRejection } from './components/studio/generate_rejection';
 import { TRANSLATIONS } from './i18n';
 
-const PUBLIC_MODES = [
-  {
-    id: 'ultrafast',
-    iconComponent: Zap,
-    prompt: 'colour, high-quality, high-definition, high-resolution, accuracy, consistency',
-    steps: 1,
-    megapixels: 1.0,
-    useRef: false,
-    color: 'from-amber-500 to-orange-600',
-  },
-  {
-    id: 'balanced',
-    iconComponent: Scale,
-    prompt: 'colour, high-quality, high-definition, high-resolution, accuracy, consistency',
-    steps: 2,
-    megapixels: 1.0,
-    useRef: false,
-    color: 'from-blue-500 to-indigo-600',
-  },
-  {
-    id: 'quality',
-    iconComponent: Sparkles,
-    prompt: 'colour, high-quality, high-definition, high-resolution, accuracy, consistency',
-    steps: 3,
-    megapixels: 2.0,
-    useRef: false,
-    color: 'from-violet-500 to-purple-600',
-  },
-  {
-    id: 'ref_fast',
-    iconComponent: Palette,
-    prompt: 'Style Transfer',
-    steps: 1,
-    megapixels: 1.0,
-    useRef: true,
-    color: 'from-emerald-500 to-teal-600',
-  },
-  {
-    id: 'ref_balanced',
-    iconComponent: Layers,
-    prompt: 'style transfer',
-    steps: 2,
-    megapixels: 1.0,
-    useRef: true,
-    color: 'from-cyan-500 to-blue-600',
-  },
-  {
-    id: 'ref_quality',
-    iconComponent: Award,
-    prompt: 'style transfer',
-    steps: 3,
-    megapixels: 2.0,
-    useRef: true,
-    color: 'from-fuchsia-500 to-pink-600',
-  },
-];
+// Server may keep processing after a cancel request; wait this long for the
+// job's stream to end before pausing with an explicit uncertainty disclosure.
+const CANCEL_CONFIRM_TIMEOUT_MS = 30000;
 
 // Checkpoints disponibles en ComfyUI/models/diffusion_models (server.py los resuelve por nombre)
 const ENGINE_FILES = {
@@ -85,105 +55,213 @@ const ENCODER_FILES = {
   bf16: 'qwen_3_4b.safetensors',
 };
 
-// mcv2enh style presets (mirrors engines.mcv2_enhanced STYLES, server validates)
-const DRAFT_STYLES = ['neutral', 'manhwa', 'webtoon', 'shonen', 'seinen',
-  'watercolor', 'marvel', 'pulp'];
-
-function SliderRow({ label, value, min, max, step, onChange, disabled, format }) {
-  const shown = format ? format(value) : String(value);
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between">
-        <label className="text-xs font-bold text-[var(--text-soft)]">{label}</label>
-        <span className="text-xs font-mono font-bold text-[var(--accent)] px-2 py-0.5 rounded-lg bg-[var(--accent-glow)] border border-[var(--accent)]/30">
-          {shown}
-        </span>
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        disabled={disabled}
-        className="w-full accent-[var(--accent)] cursor-pointer"
-      />
-    </div>
-  );
-}
-
 export default function App() {
   const [activeTab, setActiveTab] = useState('studio');
-  const [selectedModeId, setSelectedModeId] = useState('balanced');
-  const [outputFormat, setOutputFormat] = useState('png');
-  const [selectedEngine, setSelectedEngine] = useState('nvfp4');
-  const [selectedEncoder, setSelectedEncoder] = useState('fp4');
-  const [panelMode, setPanelMode] = useState(false);
-  const [panelUpscale, setPanelUpscale] = useState(false);
-  const [draftRefine, setDraftRefine] = useState(false);
-  const [draftSource, setDraftSource] = useState('mcv2official');
-  const [draftStyle, setDraftStyle] = useState('neutral');
-  // stage picked as the slider's "before" side; null = the true original
-  const [viewStage, setViewStage] = useState(null);
-  const stageName = (label) => ({ original: t.stageOriginal, ffdnnet: t.stageFfdnet,
-    mcv2_draft: t.stageMcv2, mcv2enh_draft: t.stageMcv2enh }[label] || label);
 
-  // Editable FLUX pipeline — mode presets fill these, further edits win
-  const [prompt, setPrompt] = useState(PUBLIC_MODES[1].prompt);
-  const [steps, setSteps] = useState(PUBLIC_MODES[1].steps);
-  const [megapixels, setMegapixels] = useState(PUBLIC_MODES[1].megapixels);
-  const [cfg, setCfg] = useState(1.0);
-  const [watermark, setWatermark] = useState(true);
-
-  // Idioma (English por defecto)
-  const [lang, setLang] = useState(() => {
-    return localStorage.getItem('manga-lang') || 'en';
-  });
-
-  const [darkMode, setDarkMode] = useState(() => {
-    return localStorage.getItem('cozy-dm-pub-global') === '1';
-  });
-
+  // Drawer / Panel Toggles
   const [isLeftOpen, setIsLeftOpen] = useState(true);
   const [isRightOpen, setIsRightOpen] = useState(true);
 
-  const [comfyConnected, setComfyConnected] = useState(false);
-  const [comfyAddr, setComfyAddr] = useState('127.0.0.1:8188');
-
-  // Parámetros de Generación
+  // Source & Asset State
   const [inputMode, setInputMode] = useState('files');
   const [inputFiles, setInputFiles] = useState([]);
   const [folderPath, setFolderPath] = useState('');
+  const [folderScannedImages, setFolderScannedImages] = useState([]);
+  const [inputViewMode, setInputViewMode] = useState('list');
+  const [selectedInputIndex, setSelectedInputIndex] = useState(0);
+  const [currentOriginalUrl, setCurrentOriginalUrl] = useState(null);
   const [sessionName, setSessionName] = useState('manga_chapter_01');
 
-  // Inspección de Imágenes de Entrada
-  const [inputViewMode, setInputViewMode] = useState('list');
-  const [folderScannedImages, setFolderScannedImages] = useState([]);
-  const [isScanningFolder, setIsScanningFolder] = useState(false);
+  // Configuration tabs: each tab owns its live config (single editor source).
+  const [configTabsState, setConfigTabsState] = useState(() => {
+    const tabs = initialTabs();
+    return { tabs, activeId: tabs[0].id };
+  });
+  const configTabs = configTabsState.tabs;
+  const activeConfigTabId = configTabsState.activeId;
+  const activeConfigTab = configTabs.find((tab) => tab.id === activeConfigTabId) || configTabs[0];
+  const activeConfig = activeConfigTab.config;
+  const setConfigTabs = (updater) => setConfigTabsState((prev) => ({ ...prev, tabs: updater(prev.tabs, prev.activeId) }));
+  const updateActiveConfig = (patch) => setConfigTabs((tabs) => updateTabConfig(tabs, activeConfigTabId, patch));
 
-  // Referencia de Color
-  const [refFile, setRefFile] = useState(null);
-  const [refPath, setRefPath] = useState('');
-  const [refPreviewUrl, setRefPreviewUrl] = useState(null);
-  const [autoRef, setAutoRef] = useState(false);
+  // Active-tab aliases keep the historical render-scope names for JSX and
+  // helpers; all edits flow back through the wrapper setters above.
+  const pipeline = activeConfig.pipeline;
+  const v2Spec = activeConfig.v2Spec;
+  const restorationVariant = activeConfig.restorationVariant;
+  const seedMode = activeConfig.seedMode;
+  const pinnedSeed = activeConfig.pinnedSeed;
+  const prompt = activeConfig.prompt;
+  const steps = activeConfig.steps;
+  const cfg = activeConfig.cfg;
+  const megapixels = activeConfig.megapixels;
+  const selectedEngine = activeConfig.selectedEngine;
+  const selectedEncoder = activeConfig.selectedEncoder;
+  const draftRefine = activeConfig.draftRefine;
+  const draftSource = activeConfig.draftSource;
+  const draftStyle = activeConfig.draftStyle;
+  const panelMode = activeConfig.panelMode;
+  const panelUpscale = activeConfig.panelUpscale;
+  const outputFormat = activeConfig.outputFormat;
+  const watermark = activeConfig.watermark;
+  const useRefEnabled = activeConfig.useRefEnabled;
+  const autoRef = activeConfig.autoRef;
+  const refFile = activeConfig.refFile;
+  const refPath = activeConfig.refPath;
+  const refDigest = activeConfig.refDigest;
 
-  // Generación SSE & Galería
+  // Wrapper setters keep the historical per-field names, so every child
+  // component contract stays unchanged while edits land in the active tab.
+  const setPipeline = (v) => updateActiveConfig({ pipeline: v });
+  const setV2Spec = (v) => updateActiveConfig({ v2Spec: v });
+  const setRestorationVariant = (v) => updateActiveConfig({ restorationVariant: v });
+  const setSeedMode = (v) => updateActiveConfig({ seedMode: v });
+  const setPinnedSeed = (v) => updateActiveConfig({ pinnedSeed: v });
+  const setPrompt = (v) => updateActiveConfig({ prompt: v });
+  const setSteps = (v) => updateActiveConfig({ steps: v });
+  const setCfg = (v) => updateActiveConfig({ cfg: v });
+  const setMegapixels = (v) => updateActiveConfig({ megapixels: v });
+  const setSelectedEngine = (v) => updateActiveConfig({ selectedEngine: v });
+  const setSelectedEncoder = (v) => updateActiveConfig({ selectedEncoder: v });
+  const setDraftRefine = (v) => updateActiveConfig({ draftRefine: v });
+  const setDraftSource = (v) => updateActiveConfig({ draftSource: v });
+  const setDraftStyle = (v) => updateActiveConfig({ draftStyle: v });
+  const setPaletteMode = (v) => updateActiveConfig({ paletteMode: v });
+  const setNativeReference = (v) => updateActiveConfig({ nativeReference: v });
+  const setPanelMode = (v) => updateActiveConfig({ panelMode: v });
+  const setPanelUpscale = (v) => updateActiveConfig({ panelUpscale: v });
+  const setOutputFormat = (v) => updateActiveConfig({ outputFormat: v });
+  const setWatermark = (v) => updateActiveConfig({ watermark: v });
+  const setUseRefEnabled = (v) => updateActiveConfig({ useRefEnabled: v });
+  const setAutoRef = (v) => updateActiveConfig({ autoRef: v });
+  const setRefFile = (v) => updateActiveConfig({ refFile: v });
+  const setRefPath = (v) => updateActiveConfig({ refPath: v });
+
+  const [catalog, setCatalog] = useState([
+    {
+      id: 'legacy_v0',
+      name: 'Legacy (shipped FLUX.2 Klein)',
+      available: true,
+      experimental: false,
+      summary: 'Shipped FLUX.2 Klein pipeline: palette/chapter refs, optional MCV2 draft refine, ComfyUI generation, restore_native_ink, optional panel stitch.',
+      stage_differences: '',
+      unavailable_reason: ''
+    },
+    {
+      id: 'pipeline_v1',
+      name: 'Clean post',
+      available: true,
+      experimental: true,
+      summary: 'Clean post — delivers raw FLUX output unless a restoration variant is selected.',
+      stage_differences: 'Experimental Stage 6 isolation adapter: preserves legacy_v0 draft, FLUX pass, and refine-only restoration scope; supports configurable guided-filter and ink/luminance profiles without mutating vendored globals. Unset restoration variant delivers raw FLUX output (raw_flux delivery default); named variants are experimental selections. Subject to the baseline comparison gate.',
+      unavailable_reason: ''
+    },
+    {
+      id: 'pipeline_v2',
+      name: 'Decoupled FLUX',
+      available: false,
+      experimental: true,
+      summary: 'Experimental decoupled refine sampler: exact 1-4 evaluations x separate strength (gated).',
+      stage_differences: 'Implemented in this build; availability gated on baseline approval. Selecting it is rejected; legacy_v0 and pipeline_v1 are untouched.',
+      unavailable_reason: 'implemented in this build; experimental — availability gated on baseline approval (no unmeasured defaults)'
+    },
+    {
+      id: 'pipeline_v3',
+      name: 'MAGIv2 cast',
+      available: false,
+      experimental: false,
+      summary: 'MAGIv2 cast pipeline.',
+      stage_differences: 'User-described intent: MAGIv2 cast pipeline. Not implemented in this build.',
+      unavailable_reason: 'not implemented in this build'
+    }
+  ]);
+
+  // Canvas & Comparison State
+  const [comparisonMode, setComparisonMode] = useState('slider');
+  const [gallery, setGallery] = useState([]);
+  const [selectedGalleryItem, setSelectedGalleryItem] = useState(null);
+  const [compareItem, setCompareItem] = useState(null);
+
+  // Batch Progress & Connection State
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isCapturingJob, setIsCapturingJob] = useState(false);
+  const [refPreviewUrl, setRefPreviewUrl] = useState(null);
   const [batchProgress, setBatchProgress] = useState({
     status: '',
     stats: { done: 0, total: 0, percent: 0, elapsed: '00:00', eta: '--:--', stage: '', current_file: '' }
   });
-  const [gallery, setGallery] = useState([]);
-  const [selectedGalleryItem, setSelectedGalleryItem] = useState(null);
-  const [currentOriginalUrl, setCurrentOriginalUrl] = useState(null);
+  const [comfyConnected, setComfyConnected] = useState(false);
+  const [comfyAddr, setComfyAddr] = useState('127.0.0.1:8188');
 
-  // Toasts
+  // UI / Localization / Notifications
+  const [lang, setLang] = useState(() => localStorage.getItem('manga-lang') || 'en');
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('cozy-dm-pub-global') === '1');
   const [toasts, setToasts] = useState([]);
 
+  const activeRunSnapshotRef = useRef(null);
+  const currentRunIdRef = useRef(0);
+  const queueStateRef = useRef(createQueueState());
+  const [queueState, setQueueStateOnly] = useState(createQueueState());
+  const drainGuardRef = useRef(false);
+  const cancelWatchRef = useRef(null);
+
+  // Ref mirrors for the async drain loop: the loop never reads render-scope
+  // state, so no stale closure can observe a superseded queue or config.
+  const setQueueState = (updater) => setQueueStateOnly((prev) => {
+    const next = typeof updater === 'function' ? updater(prev) : updater;
+    queueStateRef.current = next;
+    return next;
+  });
+
+  // Reference preview follows the active tab's captured File; revoked on change.
+  useEffect(() => {
+    const file = activeConfig.refFile;
+    if (!file) {
+      setRefPreviewUrl(null);
+      return undefined;
+    }
+    const url = URL.createObjectURL(file);
+    setRefPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [activeConfig.refFile, activeConfigTabId]);
+
+  // Bottom dock layout behavior (collapse/resize/auto-open) lives in the
+  // useDockLayout hook; App supplies only the live content count.
+  const dockLayout = useDockLayout({
+    contentCount: gallery.length + queueState.jobs.length + (isGenerating ? 1 : 0),
+  });
+  const { tab: dockTab, setTab: setDockTab, collapsed: dockCollapsed, setCollapsed: setDockCollapsed, height: dockHeight, setHeight: setDockHeight, openTab: openDockTab } = dockLayout;
+  const dockActiveCount = queueState.jobs.filter(
+    (job) => job.status === 'pending' || job.status === 'running'
+  ).length;
+  const dockBusy = isGenerating || queueState.status === 'running' || queueState.status === 'cancelling';
+
+  // Reference digest is derived content identity, recomputed for the tab that
+  // owns the File; the captured tabId guards against a mid-hash tab switch.
+  useEffect(() => {
+    const tabId = activeConfigTabId;
+    const file = activeConfig.refFile;
+    let isMounted = true;
+    if (file) {
+      computeSha256Hex(file)
+        .then((hash) => {
+          if (isMounted) setConfigTabs((tabs) => updateTabConfig(tabs, tabId, { refDigest: hash }));
+        })
+        .catch(() => {
+          if (isMounted) setConfigTabs((tabs) => updateTabConfig(tabs, tabId, { refDigest: null }));
+        });
+    } else {
+      setConfigTabs((tabs) => updateTabConfig(tabs, tabId, { refDigest: null }));
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [activeConfig.refFile, activeConfigTabId]);
+
   const t = TRANSLATIONS[lang] || TRANSLATIONS.en;
-  const currentMode = PUBLIC_MODES.find((m) => m.id === selectedModeId) || PUBLIC_MODES[1];
-  const currentModeInfo = t.modes[currentMode.id] || t.modes.balanced;
+  const restorationCatalog = parseRestorationCatalog(catalog.find((entry) => entry.id === 'pipeline_v1') || null);
+  // Cancel must stay reachable for rebuilds and possibly-stale server work.
+  const cancelVisible = isGenerating || ['cancelling', 'paused'].includes(queueState.status);
 
   const toggleLanguage = () => {
     const nextLang = lang === 'en' ? 'es' : 'en';
@@ -195,7 +273,7 @@ export default function App() {
     const id = Date.now();
     setToasts((prev) => [...prev, { id, message, type }]);
     setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
+      setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 4000);
   };
 
@@ -207,26 +285,35 @@ export default function App() {
         setComfyConnected(data.comfy_connected);
         setComfyAddr(data.comfy_address);
       }
-    } catch (err) {
+    } catch {
       setComfyConnected(false);
+    }
+  };
+
+  // Fetch pipeline catalog from backend capabilities (actual route: /api/lan/v1/capabilities or /api/bench/engines)
+  const fetchCatalog = async () => {
+    try {
+      let resp = await fetch('/api/lan/v1/capabilities');
+      if (!resp.ok) {
+        resp = await fetch('/api/bench/engines');
+      }
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data.pipelines) && data.pipelines.length > 0) {
+          setCatalog(data.pipelines);
+        }
+      }
+    } catch {
+      // Keep shipped fallback catalog on transient capability fetch error
     }
   };
 
   useEffect(() => {
     checkStatus();
+    fetchCatalog();
     const interval = setInterval(checkStatus, 15000);
     return () => clearInterval(interval);
   }, []);
-
-  // Picking a mode preset fills the editable pipeline fields
-  useEffect(() => {
-    const mode = PUBLIC_MODES.find((m) => m.id === selectedModeId);
-    if (mode) {
-      setPrompt(mode.prompt);
-      setSteps(mode.steps);
-      setMegapixels(mode.megapixels);
-    }
-  }, [selectedModeId]);
 
   useEffect(() => {
     if (darkMode) {
@@ -240,71 +327,120 @@ export default function App() {
     }
   }, [darkMode]);
 
+  // Folder scanning
   useEffect(() => {
     if (inputMode === 'folder' && folderPath.trim()) {
       const timer = setTimeout(async () => {
-        setIsScanningFolder(true);
         try {
           const resp = await fetch(`/api/scan_folder?folder_path=${encodeURIComponent(folderPath.trim())}`);
           if (resp.ok) {
             const data = await resp.json();
-            setFolderScannedImages(data.images || []);
-            if (data.images && data.images.length > 0) {
-              setCurrentOriginalUrl(data.images[0].url);
+            const imgs = data.images || [];
+            setFolderScannedImages(imgs);
+            setSelectedInputIndex(0);
+            if (imgs.length > 0) {
+              setCurrentOriginalUrl(imgs[0].url);
+            } else {
+              setCurrentOriginalUrl(null);
             }
           }
         } catch (e) {
-          console.error("Error scanning folder:", e);
-        } finally {
-          setIsScanningFolder(false);
+          console.error('Error scanning folder:', e);
         }
       }, 400);
       return () => clearTimeout(timer);
-    } else {
+    } else if (inputMode === 'folder') {
       setFolderScannedImages([]);
+      setCurrentOriginalUrl(null);
     }
   }, [inputMode, folderPath]);
 
+  // Object URL lifecycle cleanup
+  const prevObjectUrlsRef = useRef([]);
+  const trackObjectUrl = (url) => {
+    if (url && url.startsWith('blob:')) {
+      prevObjectUrlsRef.current.push(url);
+    }
+    return url;
+  };
+
+  const cleanupObjectUrls = () => {
+    prevObjectUrlsRef.current.forEach((u) => {
+      try {
+        URL.revokeObjectURL(u);
+      } catch {}
+    });
+    prevObjectUrlsRef.current = [];
+  };
+
   useEffect(() => {
-    const handleKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        e.preventDefault();
-        handleStartGenerate();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [inputMode, inputFiles, folderPath, sessionName, selectedModeId, refFile, refPath, autoRef, outputFormat, selectedEngine, selectedEncoder, panelMode, panelUpscale, draftRefine, draftSource, draftStyle, isGenerating, prompt, steps, cfg, megapixels, watermark]);
+    return () => cleanupObjectUrls();
+  }, []);
 
   const handleInputFilesChange = (files) => {
-    setInputFiles(files);
-    if (files && files.length > 0) {
-      setCurrentOriginalUrl(URL.createObjectURL(files[0]));
+    cleanupObjectUrls();
+    const fileList = files ? Array.from(files) : [];
+    setInputFiles(fileList);
+    setSelectedInputIndex(0);
+    if (fileList.length > 0) {
+      const firstUrl = trackObjectUrl(URL.createObjectURL(fileList[0]));
+      setCurrentOriginalUrl(firstUrl);
     } else {
       setCurrentOriginalUrl(null);
     }
   };
 
   const handleRemoveInputFile = (indexToRemove) => {
-    const fileArray = Array.from(inputFiles).filter((_, idx) => idx !== indexToRemove);
-    const dt = new DataTransfer();
-    fileArray.forEach((f) => dt.items.add(f));
-    setInputFiles(dt.files);
-    if (fileArray.length > 0) {
-      setCurrentOriginalUrl(URL.createObjectURL(fileArray[0]));
+    const updated = inputFiles.filter((_, idx) => idx !== indexToRemove);
+    setInputFiles(updated);
+    if (updated.length > 0) {
+      const nextIndex = Math.min(selectedInputIndex, updated.length - 1);
+      setSelectedInputIndex(nextIndex);
+      setCurrentOriginalUrl(trackObjectUrl(URL.createObjectURL(updated[nextIndex])));
     } else {
+      setSelectedInputIndex(0);
       setCurrentOriginalUrl(null);
     }
+  };
+
+  const handleClearInputFiles = () => {
+    cleanupObjectUrls();
+    setInputFiles([]);
+    setSelectedInputIndex(0);
+    setCurrentOriginalUrl(null);
+  };
+
+  const handleSelectInputItem = (idx) => {
+    setSelectedInputIndex(idx);
+    if (inputMode === 'files' && inputFiles[idx]) {
+      setCurrentOriginalUrl(trackObjectUrl(URL.createObjectURL(inputFiles[idx])));
+    } else if (inputMode === 'folder' && folderScannedImages[idx]) {
+      setCurrentOriginalUrl(folderScannedImages[idx].url);
+    }
+  };
+
+  // Cast v3 analyze needs the current page's bytes; files mode already holds
+  // the File, folder mode re-fetches the served preview URL.
+  const handleCastResolvePageBlob = async () => {
+    const file = inputMode === 'files' ? inputFiles[selectedInputIndex] : null;
+    if (file) return file;
+    if (!currentOriginalUrl) throw new Error('No page is selected');
+    const resp = await fetch(currentOriginalUrl);
+    if (!resp.ok) throw new Error(`Could not load page image (${resp.status})`);
+    return await resp.blob();
   };
 
   const handleRefFileChange = (file) => {
     setRefFile(file);
     if (file) {
-      setRefPreviewUrl(URL.createObjectURL(file));
       setRefPath('');
-    } else {
-      setRefPreviewUrl(null);
+      setUseRefEnabled(true);
     }
+  };
+
+  const handleClearRef = () => {
+    setRefFile(null);
+    setRefPath('');
   };
 
   const handlePickFolder = async () => {
@@ -318,943 +454,915 @@ export default function App() {
           addToast(t.toastFolderOk, 'success');
         }
       }
-    } catch (err) {
+    } catch {
       addToast(t.toastFolderErr, 'error');
     }
   };
 
+  const handleReapplyConfig = (cfgSnapshot) => {
+    if (!cfgSnapshot) return;
+    const patch = restoreConfigFromSnapshot(cfgSnapshot);
+    if (Object.keys(patch).length === 0) return;
+    updateActiveConfig(patch);
+    addToast('Run parameters restored to settings panel', 'success');
+  };
+
+  const handlePinSeed = (seedValue) => {
+    if (seedValue === undefined || seedValue === null) return;
+    setSeedMode('pinned');
+    setPinnedSeed(String(seedValue));
+    addToast(`Pinned seed ${seedValue} for reproducible generation`, 'success');
+  };
+
+  const handleCompareWith = (item) => {
+    setCompareItem((prev) => (galleryItemsMatch(prev, item) ? null : item));
+  };
+
+  // Frozen-content capture for queued jobs: uploaded File objects are already
+  // in memory; folder pages and path references are fetched at enqueue time,
+  // because a path or folder alone can change between queueing and running.
+  const captureJobInput = async () => {
+    if (inputMode === 'files') {
+      return { files: inputFiles.map((file) => ({ blob: file, name: file.name })) };
+    }
+    const files = [];
+    for (const img of folderScannedImages) {
+      const resp = await fetch(img.url);
+      if (!resp.ok) {
+        throw new Error(`Could not capture page '${img.name}' (HTTP ${resp.status}) — queueing refused`);
+      }
+      files.push({ blob: await resp.blob(), name: img.name });
+    }
+    return { files };
+  };
+
+  const captureJobRef = async () => {
+    if (!activeConfig.useRefEnabled) return { blob: null, name: '', path: '', digest: null };
+    if (activeConfig.refFile) {
+      return { blob: activeConfig.refFile, name: activeConfig.refFile.name, path: '', digest: activeConfig.refDigest };
+    }
+    if (activeConfig.refPath) {
+      const resp = await fetch(`/api/media?path=${encodeURIComponent(activeConfig.refPath)}`);
+      if (!resp.ok) {
+        throw new Error(`Could not capture reference content (HTTP ${resp.status}) — queueing refused`);
+      }
+      return {
+        blob: await resp.blob(),
+        name: activeConfig.refPath.split(/[\\/]/).pop() || 'reference',
+        path: activeConfig.refPath,
+        digest: activeConfig.refDigest,
+      };
+    }
+    return { blob: null, name: '', path: '', digest: null };
+  };
+
+  // Rebuild ONLY the selected gallery page — preserving verified predecessor reference or user manual ref
+  const handleRebuildPage = async (itemToRebuild) => {
+    if (!itemToRebuild) return;
+    if (isGenerating || ['running', 'cancelling'].includes(queueStateRef.current.status)) {
+      addToast('A generation is in progress — wait for it to finish or cancel before rebuilding', 'warning');
+      return;
+    }
+
+    const validation = validateConfigForQueue({ config: activeConfig, catalog });
+    if (!validation.ok) {
+      addToast(validation.errors.join(' '), 'warning');
+      return;
+    }
+
+    // Admission gate: the server slot must be provably free before a rebuild.
+    const availability = await probeServerAvailability();
+    if (availability !== 'idle') {
+      addToast(availability === 'busy'
+        ? 'Server reports an active generation — rebuild refused'
+        : 'Server availability unknown — rebuild refused to avoid concurrent batches', 'warning');
+      return;
+    }
+
+    let resolvedRefFile = null;
+
+    if (!activeConfig.useRefEnabled) {
+      // Reference explicitly disabled by user in sidebar:
+      // Must not resolve or attach predecessor or claim reference used; respect explicit unguided request.
+      addToast(`Rebuilding page: ${itemToRebuild.name}...`, 'info');
+    } else {
+      const hasManualRef = Boolean(activeConfig.refFile || activeConfig.refPath);
+      if (hasManualRef) {
+        // 1. User has an active manual reference explicitly configured in sidebar:
+        // Respect explicit current manual reference changes as user intent and accurately disclose it.
+        resolvedRefFile = activeConfig.refFile;
+        addToast(`Rebuilding '${itemToRebuild.name}' with manual reference override...`, 'info');
+      } else {
+        // 2. Reference enabled, but no manual reference in sidebar: check if item originally consumed a predecessor reference
+        const { refFile: predecessorFile, error: refError } = await resolvePredecessorReference({
+          itemToRebuild,
+          gallery
+        });
+
+        if (refError) {
+          addToast(refError, 'warning');
+          return;
+        }
+
+        if (predecessorFile) {
+          resolvedRefFile = predecessorFile;
+          addToast(`Rebuilding '${itemToRebuild.name}' with verified predecessor reference...`, 'info');
+        } else {
+          addToast(`Rebuilding page: ${itemToRebuild.name}...`, 'info');
+        }
+      }
+    }
+
+    const { targetFile, error } = await resolveRebuildFile({
+      itemToRebuild,
+      inputMode,
+      inputFiles
+    });
+
+    if (error || !targetFile) {
+      addToast(error || 'Cannot rebuild: original page file is unavailable', 'warning');
+      return;
+    }
+
+    const formData = buildRebuildFormData(targetFile, resolvedRefFile);
+    executeRebuild(formData, itemToRebuild);
+  };
+
+  const buildRebuildFormData = (targetFile, resolvedRefFile) => {
+    const job = buildJobRecord({
+      tabId: activeConfigTabId,
+      label: `rebuild ${targetFile.name}`,
+      config: activeConfig,
+      catalog,
+      input: { files: [{ blob: targetFile, name: targetFile.name }] },
+      ref: resolvedRefFile
+        ? { blob: resolvedRefFile, name: resolvedRefFile.name || 'reference', path: '', digest: null }
+        : { blob: null, name: '', path: activeConfig.refPath, digest: null },
+      sessionName,
+    });
+    return buildJobFormData({ job, engineFiles: ENGINE_FILES, encoderFiles: ENCODER_FILES });
+  };
+
   const handleStartGenerate = async () => {
+    if (isCapturingJob) {
+      addToast('Still capturing sources for the previous queue request', 'warning');
+      return;
+    }
+    const queueOwnsGeneration = ['running', 'cancelling'].includes(queueStateRef.current.status);
+    if (isGenerating && !queueOwnsGeneration) {
+      addToast('A rebuild is running — wait for it to finish before queueing', 'warning');
+      return;
+    }
+    if (queueStateRef.current.status === 'cancelling') {
+      addToast('Waiting for server cancellation to confirm — queueing is paused', 'warning');
+      return;
+    }
     if (inputMode === 'files' && !inputFiles.length) {
       addToast(t.toastReqPages, 'warning');
       return;
     }
-    if (inputMode === 'folder' && !folderPath.trim()) {
-      addToast(t.toastReqFolder, 'warning');
+    if (inputMode === 'folder') {
+      if (!folderPath.trim()) {
+        addToast(t.toastReqFolder, 'warning');
+        return;
+      }
+      if (!folderScannedImages.length) {
+        addToast('Folder has no scanned pages — queueing captures page contents at enqueue time', 'warning');
+        return;
+      }
+    }
+    const validation = validateConfigForQueue({ config: activeConfig, catalog });
+    if (!validation.ok) {
+      addToast(validation.errors.join(' '), 'warning');
+      return;
+    }
+    if (activeConfig.useRefEnabled && !activeConfig.refFile && !activeConfig.refPath && !activeConfig.autoRef) {
+      addToast(t.toastReqRef, 'warning');
       return;
     }
 
-    if (currentMode.useRef && !refFile && !refPath && !autoRef) {
-      addToast(t.toastReqRef, 'warning');
-    }
-
-    setIsGenerating(true);
-    setGallery([]);
-    setSelectedGalleryItem(null);
-
-    const formData = new FormData();
-    formData.append('prompt', prompt);
-    formData.append('use_ref', currentMode.useRef);
-    formData.append('folder_name', sessionName);
-    formData.append('steps', steps);
-    formData.append('auto_ref', autoRef);
-    formData.append('cfg', cfg);
-    formData.append('megapixels', megapixels);
-    formData.append('watermark', watermark);
-    formData.append('use_folder_mode', inputMode === 'folder');
-    formData.append('folder_path_input', folderPath);
-    formData.append('preset_name', currentModeInfo.name);
-    formData.append('output_format', outputFormat);
-    formData.append('unet_name', ENGINE_FILES[selectedEngine] || '');
-    formData.append('encoder_name', ENCODER_FILES[selectedEncoder] || '');
-    formData.append('panel_mode', panelMode);
-    formData.append('panel_upscale', panelUpscale);
-    formData.append('draft_refine', draftRefine);
-    formData.append('draft_source', draftSource);
-    formData.append('draft_style', draftStyle);
-
-    if (refFile) {
-      formData.append('ref_file', refFile);
-    } else if (refPath) {
-      formData.append('ref_path', refPath);
-    }
-
-    if (inputMode === 'files') {
-      Array.from(inputFiles).forEach((f) => {
-        formData.append('files', f);
-      });
-      if (inputFiles[0]) {
-        setCurrentOriginalUrl(URL.createObjectURL(inputFiles[0]));
+    // Admission gate: when this start is not dispatched by our own queue, the
+    // server slot must be provably free — fail-closed when it cannot be shown.
+    if (!queueOwnsGeneration) {
+      const availability = await probeServerAvailability();
+      if (availability === 'busy') {
+        addToast('Server reports an active generation — START refused', 'warning');
+        return;
+      }
+      if (availability === 'unknown') {
+        addToast('Server availability unknown (no studio_busy flag) — START refused to avoid concurrent batches', 'warning');
+        return;
       }
     }
+
+    setIsCapturingJob(true);
+    try {
+      const input = await captureJobInput();
+      const ref = await captureJobRef();
+      const pageLabel = `${input.files.length} page${input.files.length === 1 ? '' : 's'} captured`;
+      const job = buildJobRecord({
+        tabId: activeConfigTabId,
+        label: `${activeConfigTab.name} · ${pageLabel}`,
+        config: activeConfig,
+        catalog,
+        input,
+        ref,
+        sessionName,
+      });
+      setQueueState((s) => enqueueJobs(s, [job]));
+      ensureDraining();
+      const pausedNotice = queueStateRef.current.status === 'paused' ? ' (queue paused — Resume to start)' : '';
+      addToast(`Queued '${activeConfigTab.name}' — ${pageLabel}${pausedNotice}`, 'success');
+    } catch (err) {
+      addToast(err?.message || 'Could not capture job sources — nothing was queued', 'error');
+    } finally {
+      setIsCapturingJob(false);
+    }
+  };
+
+  const executeRebuild = async (formData, itemToRebuild) => {
+    setIsGenerating(true);
+    const thisRunId = ++currentRunIdRef.current;
+    const controller = new AbortController();
+    cancelWatchRef.current = { jobId: null, controller, timer: null, terminal: false };
+    const watch = cancelWatchRef.current;
+    const rebuildState = { lastReplacedIndex: -1, stableRebuiltId: null };
+    const runSnapshot = buildRunSnapshotConfig({ config: activeConfig, catalog });
+    activeRunSnapshotRef.current = runSnapshot;
 
     try {
       const response = await fetch('/api/generate', {
         method: 'POST',
         body: formData,
+        signal: controller.signal,
       });
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n\n');
-
-        lines.forEach((line) => {
-          if (line.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(line.replace('data: ', ''));
-              setBatchProgress({
-                status: data.status || '',
-                stats: data.stats || {},
-              });
-              // per-image errors arrive as normal events and the next event
-              // would overwrite the status text — toast so failures stay visible
-              if (data.status && data.status.includes('❌')) {
-                addToast(data.status, 'error');
-              }
-              if (data.gallery && data.gallery.length) {
-                setGallery(data.gallery);
-                const latest = data.gallery[data.gallery.length - 1];
-                setSelectedGalleryItem(latest);
-              }
-            } catch (e) {}
-          }
-        });
+      // 400 is a preflight refusal; 409 is the single-flight conflict; the
+      // server's message passes through verbatim either way.
+      if (!response.ok) {
+        let errDetail = `Generation request rejected (HTTP ${response.status})`;
+        try {
+          const errJson = await response.json();
+          errDetail = errJson.error || errDetail;
+        } catch {}
+        addToast(describeGenerateRejection(response.status, errDetail), 'error');
+        setIsGenerating(false);
+        return;
       }
-    } catch (err) {
-      addToast(t.toastGenError, 'error');
+
+      // Robust buffered SSE streaming with multi-byte UTF-8 boundary & late event guards
+      await readSseStream(response, (data) => {
+        if (watch.terminal) return;
+        setBatchProgress({
+          status: data.status || '',
+          stats: data.stats || {},
+        });
+        if (data.status && data.status.includes('❌')) {
+          addToast(data.status, 'error');
+        }
+        if (data.gallery && data.gallery.length) {
+          setGallery((prevGallery) => {
+            const { updatedGallery, merged } = mergeGalleryEvents({
+              prevGallery,
+              incomingGallery: data.gallery,
+              isSingleRebuild: true,
+              itemToRebuild,
+              activeSnapshot: activeRunSnapshotRef.current,
+              rebuildState
+            });
+            const latest = merged[merged.length - 1];
+            setSelectedGalleryItem(latest);
+            if (latest?.original_url) {
+              setCurrentOriginalUrl(latest.original_url);
+            }
+            return updatedGallery;
+          });
+        }
+      }, {
+        signal: controller.signal,
+        runToken: thisRunId,
+        isCurrentRun: (token) => token === currentRunIdRef.current
+      });
+      // Stream ended before the watchdog fired: any pending cancel request is
+      // confirmed by this server-side stop.
+      if (cancelWatchRef.current === watch && !watch.terminal) {
+        watch.terminal = true;
+        if (watch.timer) clearTimeout(watch.timer);
+      }
+    } catch {
+      if (controller.signal.aborted) return;
+      addToast(t.toastGenError || 'Server connection error during generation', 'error');
     } finally {
-      setIsGenerating(false);
+      if (cancelWatchRef.current === watch) cancelWatchRef.current = null;
+      if (thisRunId === currentRunIdRef.current) {
+        setIsGenerating(false);
+      }
     }
   };
 
+  // Queue executor: one immutable job record per run; all data comes from the
+  // record (never render-scope state), so a stale closure cannot drift it.
+  const runJob = async (job) => {
+    setQueueState((s) => markJobRunning(s, job.id));
+    const thisRunId = ++currentRunIdRef.current;
+    const controller = new AbortController();
+    cancelWatchRef.current = { jobId: job.id, controller, timer: null, terminal: false };
+    setIsGenerating(true);
+    activeRunSnapshotRef.current = job.runSnapshot;
+    try {
+      const formData = buildJobFormData({ job, engineFiles: ENGINE_FILES, encoderFiles: ENCODER_FILES });
+      let terminalError = null;
+      const response = await fetch('/api/generate', { method: 'POST', body: formData, signal: controller.signal });
+      if (!response.ok) {
+        let errDetail = `Generation request rejected (HTTP ${response.status})`;
+        try {
+          const errJson = await response.json();
+          errDetail = errJson.error || errDetail;
+        } catch {}
+        const reason = describeGenerateRejection(response.status, errDetail);
+        setQueueState((s) => markJobFailed(s, job.id, reason));
+        addToast(`${reason} (${job.label})`, 'error');
+        return;
+      }
+      await readSseStream(response, (data) => {
+        const watch = cancelWatchRef.current;
+        if (watch?.jobId === job.id && watch.terminal) return;
+        setBatchProgress({ status: data.status || '', stats: data.stats || {} });
+        if (data.status && data.status.includes('❌')) {
+          if (isTerminalSseError(data)) terminalError = data.status;
+          addToast(data.status, 'error');
+        }
+        if (data.gallery && data.gallery.length) {
+          setGallery((prevGallery) => {
+            const { updatedGallery, merged } = mergeGalleryEvents({
+              prevGallery,
+              incomingGallery: data.gallery,
+              activeSnapshot: activeRunSnapshotRef.current,
+              mergeMode: 'accumulate',
+            });
+            const latest = merged[merged.length - 1];
+            setSelectedGalleryItem(latest);
+            if (latest?.original_url) {
+              setCurrentOriginalUrl(latest.original_url);
+            }
+            return updatedGallery;
+          });
+        }
+      }, {
+        signal: controller.signal,
+        runToken: thisRunId,
+        isCurrentRun: (token) => token === currentRunIdRef.current
+      });
+      // Stream ended: a pending cancel request makes this the server-side stop
+      // confirmation; a terminal server error fails the job verbatim; sources
+      // are released only for terminal-accepted states that cannot re-run.
+      const watch = cancelWatchRef.current;
+      if (watch?.jobId === job.id && !watch.terminal) {
+        if (watch.timer) clearTimeout(watch.timer);
+        watch.terminal = true;
+        if (queueStateRef.current.status === 'cancelling') {
+          setQueueState((s) => confirmJobCancelled(s, job.id, false));
+          addToast(`Cancellation confirmed — queue paused at '${job.label}'`, 'warning');
+        } else if (terminalError) {
+          setQueueState((s) => markJobFailed(s, job.id, terminalError));
+        } else {
+          setQueueState((s) => transitionAndRelease(s, job.id, markJobDone));
+        }
+      }
+    } catch {
+      if (controller.signal.aborted) return;
+      setQueueState((s) => markJobFailed(s, job.id, 'Server connection error during generation'));
+      addToast(`Connection error (${job.label}) — queue paused`, 'error');
+    } finally {
+      if (cancelWatchRef.current?.jobId === job.id) cancelWatchRef.current = null;
+      if (thisRunId === currentRunIdRef.current) setIsGenerating(false);
+    }
+  };
+
+  const drainQueue = async () => {
+    if (drainGuardRef.current) return;
+    drainGuardRef.current = true;
+    try {
+      while (queueStateRef.current.status === 'running') {
+        const job = nextPendingJob(queueStateRef.current);
+        if (!job) {
+          setQueueState((s) => ({ ...s, status: 'idle' }));
+          break;
+        }
+        await runJob(job);
+      }
+    } finally {
+      drainGuardRef.current = false;
+    }
+  };
+
+  const ensureDraining = () => {
+    if (!drainGuardRef.current) drainQueue();
+  };
+
+  const startCancelWatchdog = (jobId) => {
+    const watch = cancelWatchRef.current;
+    if (!watch || watch.jobId !== jobId) return;
+    watch.timer = setTimeout(() => {
+      if (cancelWatchRef.current !== watch || watch.terminal) return;
+      watch.terminal = true;
+      watch.controller.abort();
+      if (jobId === null) {
+        // Rebuild run: no job record — the disclosure lives at queue level.
+        setQueueState((s) => markRebuildDetached(s));
+        addToast('Server did not confirm cancellation in 30s — rebuild detached; verify the server is idle before starting anything', 'warning');
+      } else {
+        setQueueState((s) => confirmJobCancelled(s, jobId, true));
+        addToast('Server did not confirm cancellation in 30s — job detached; verify the server is idle before resuming', 'warning');
+      }
+    }, CANCEL_CONFIRM_TIMEOUT_MS);
+  };
+
+  // Applies a queue transition, then releases that one job's captured
+  // sources at the job level — never at queue-state level.
+  const transitionAndRelease = (state, jobId, transition) => {
+    const next = transition(state, jobId);
+    return { ...next, jobs: next.jobs.map((j) => (j.id === jobId ? releaseJobSources(j) : j)) };
+  };
+
+  // Server availability probe: 'idle' | 'busy' | 'unknown'. Admissions are
+  // fail-closed on 'unknown' — a backend that cannot prove the slot is free
+  // (older process, no studio_busy flag) must not start concurrent batches.
+  const probeServerAvailability = async () => {
+    try {
+      const resp = await fetch('/api/status');
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        if (data.studio_busy === false) return 'idle';
+        if (data.studio_busy === true) return 'busy';
+      }
+    } catch {}
+    return 'unknown';
+  };
+
+  // After an unconfirmed stop the server may still be processing; the queue
+  // may only resume once the server reports idle (studio_busy flag; absent
+  // flags or unreachable servers keep the queue paused with honest reasons).
+  const confirmServerIdleThenResume = async () => {
+    const availability = await probeServerAvailability();
+    if (availability === 'idle') {
+      setQueueState((s) => confirmServerIdle(s));
+      return true;
+    }
+    if (availability === 'busy') {
+      addToast('Server reports it is still busy — queue stays paused', 'warning');
+    } else {
+      addToast('Server did not report an idle state — queue stays paused until availability is confirmed', 'warning');
+    }
+    return false;
+  };
+
+  const handleQueueAction = async (action, jobId) => {
+    const gatedByUnconfirmedStop = hasUnconfirmedStop(queueStateRef.current)
+      && ['retry', 'skip', 'resume'].includes(action);
+    if (gatedByUnconfirmedStop && !(await confirmServerIdleThenResume())) return;
+    if (action === 'retry') {
+      setQueueState((s) => retryJob(s, jobId));
+      ensureDraining();
+    } else if (action === 'skip') {
+      setQueueState((s) => transitionAndRelease(s, jobId, skipJob));
+      ensureDraining();
+    } else if (action === 'resume') {
+      setQueueState((s) => resumeQueue(s));
+      ensureDraining();
+    } else if (action === 'remove') {
+      setQueueState((s) => removePendingJob(s, jobId));
+    } else if (action === 'clearFinished') {
+      setQueueState((s) => clearFinishedJobs(s));
+    }
+  };
+
+  // Cancel always reaches the server (rebuilds and possibly-stale server work
+  // included); pending jobs are never wiped here — per-job remove is explicit.
   const handleCancelGenerate = async () => {
+    const current = queueStateRef.current;
+    const runningJob = current.jobs.find((job) => job.status === 'running');
+    if (runningJob && current.status === 'running') {
+      setQueueState((s) => requestCancel(s));
+      startCancelWatchdog(runningJob.id);
+    } else if (isGenerating) {
+      // A rebuild owns the server slot — arm the same watchdog against it.
+      startCancelWatchdog(null);
+    }
     try {
       const resp = await fetch('/api/cancel', { method: 'POST' });
       if (resp.ok) {
-        addToast(t.toastCancelReq, 'warning');
+        const data = await resp.json().catch(() => ({}));
+        addToast(data.message || t.toastCancelReq || 'Cancellation requested', 'warning');
+      } else {
+        addToast('Cancellation request could not be delivered to server', 'warning');
       }
-    } catch (err) {}
+    } catch {
+      addToast('Network error while requesting cancellation — waiting for the current job to end', 'error');
+    }
   };
+
+  // Keyboard shortcut Ctrl+Enter to start generation
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        handleStartGenerate();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [inputMode, inputFiles, folderPath, folderScannedImages, sessionName, activeConfig, catalog, activeConfigTab, queueState.status, isCapturingJob, isGenerating]);
+
+  // Bottom dock content composition: existing gallery strip, the queue panel,
+  // and run-reported stage telemetry. Null content shows the dock's honest
+  // empty text; no invented logs, metrics or banks.
+  const dockTabs = [
+    {
+      id: 'history',
+      label: t?.galleryTitle || 'History',
+      count: gallery.length,
+      content: (
+        <GalleryStrip
+          gallery={gallery}
+          selectedGalleryItem={selectedGalleryItem}
+          onSelectGalleryItem={(item) => {
+            setSelectedGalleryItem(item);
+            if (item.original_url) {
+              setCurrentOriginalUrl(item.original_url);
+            }
+          }}
+          onUseAsReference={(item) => {
+            setRefPath(item.full_path);
+            setRefFile(null);
+            setUseRefEnabled(true);
+            addToast(t.toastRefPinned, 'success');
+          }}
+          onCompareWith={handleCompareWith}
+          compareItem={compareItem}
+          t={t}
+        />
+      ),
+      emptyText: 'No results yet — completed runs appear here.',
+    },
+    {
+      id: 'queue',
+      label: 'Queue',
+      count: dockActiveCount,
+      dot: dockBusy,
+      content: (isGenerating || batchProgress.status || queueState.jobs.length > 0 || queueState.rebuildUnconfirmed) ? (
+        <BatchProgressFloating
+          isGenerating={isGenerating}
+          batchProgress={batchProgress}
+          sessionName={sessionName}
+          queueStatus={queueState.status}
+          queueJobs={queueState.jobs}
+          rebuildUnconfirmed={queueState.rebuildUnconfirmed}
+          onQueueAction={handleQueueAction}
+          t={t}
+        />
+      ) : null,
+      emptyText: 'No active or queued jobs.',
+    },
+    {
+      id: 'stages',
+      label: 'Stages',
+      content: (selectedGalleryItem?.artifacts?.wall_secs || selectedGalleryItem?.artifacts?.unavailable) ? (
+        <div className="space-y-3">
+          <MeasuredStageDurations artifacts={selectedGalleryItem.artifacts} />
+          <UnavailableStages artifacts={selectedGalleryItem.artifacts} />
+        </div>
+      ) : null,
+      emptyText: selectedGalleryItem
+        ? 'This run reported no measured stage timings.'
+        : 'Select a completed result to see its measured stage durations.',
+    },
+  ];
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[var(--bg-root)] text-[var(--text-main)] overflow-hidden font-sans">
-
-      {/* TOP HEADER GLOBAL SUITE */}
-      <header className="h-16 border-b border-[var(--border)] bg-[var(--bg-panel)] flex items-center justify-between px-6 shrink-0 z-40 shadow-sm">
-        <div className="flex items-center gap-4">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-500 via-teal-600 to-indigo-600 flex items-center justify-center text-white font-black text-xl shadow-md">
+      {/* Top Header */}
+      <header className="h-14 border-b border-[var(--border)] bg-[var(--bg-panel)] flex items-center justify-between px-5 shrink-0 z-40 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 via-teal-600 to-indigo-600 flex items-center justify-center text-white font-black text-base shadow-sm">
             🎨
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="font-bold text-xl text-[var(--text-main)] leading-tight tracking-tight">{t.title}</h1>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 text-xs font-bold font-mono border border-emerald-500/20">{t.publicEdition}</span>
+              <h1 className="font-bold text-base text-[var(--text-main)] leading-tight tracking-tight">
+                {t.title}
+              </h1>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 text-[10px] font-bold font-mono border border-emerald-500/20">
+                Studio
+              </span>
+              <span className="text-[var(--text-dim)] font-mono text-xs" aria-hidden="true">›</span>
+              <span className="text-xs font-mono text-[var(--text-soft)] truncate max-w-[220px]" title={sessionName}>
+                {sessionName}
+              </span>
             </div>
-            <p className="text-xs text-[var(--text-dim)] font-medium">{t.subtitle}</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold border transition-all ${
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={() => openDockTab('queue')}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+              dockBusy
+                ? 'bg-[var(--accent-glow)] text-[var(--accent)] border-[var(--accent)]/30'
+                : 'bg-[var(--bg-input)] text-[var(--text-soft)] border-[var(--border)] hover:text-[var(--text-main)]'
+            }`}
+            title="Open queue in bottom dock"
+          >
+            <span className={`w-2 h-2 rounded-full ${dockBusy ? 'bg-[var(--accent)] animate-pulse' : 'bg-[var(--text-dim)]'}`} />
+            <span className="font-mono">Queue {dockActiveCount}</span>
+          </button>
+
+          <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${
             comfyConnected ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20' : 'bg-rose-500/10 text-rose-600 border-rose-500/20'
           }`}>
-            <span className={`w-2.5 h-2.5 rounded-full ${comfyConnected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
-            {comfyConnected ? `${t.comfyConnected} (${comfyAddr})` : t.comfyDisconnected}
+            <span className={`w-2 h-2 rounded-full ${comfyConnected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+            <span>{comfyConnected ? `${t.comfyConnected} (${comfyAddr})` : t.comfyDisconnected}</span>
           </div>
 
           <button
             onClick={toggleLanguage}
-            className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)] hover:text-white transition-all cursor-pointer text-xs font-bold shadow-xs"
-            title="Toggle Language / Cambiar Idioma"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)] hover:text-white transition-all cursor-pointer text-xs font-bold"
+            title="Toggle Language"
           >
-            <Globe size={16} />
-            <span>{lang === 'en' ? 'English (EN)' : 'Español (ES)'}</span>
+            <Globe size={14} />
+            <span>{lang === 'en' ? 'EN' : 'ES'}</span>
           </button>
 
           <button
             onClick={() => setDarkMode(!darkMode)}
-            className="flex items-center gap-2 px-3 py-2 rounded-xl glass-card text-[var(--text-soft)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-all cursor-pointer text-xs font-semibold"
-            title="Toggle Theme"
+            className="p-2 rounded-xl bg-[var(--bg-input)] hover:bg-[var(--bg-card)] border border-[var(--border)] text-[var(--text-soft)] hover:text-[var(--text-main)] transition-all cursor-pointer"
+            title="Toggle theme"
           >
-            {darkMode ? <Sun size={18} /> : <Moon size={18} />}
-            <span>{darkMode ? t.lightMode : t.darkMode}</span>
+            {darkMode ? <Sun size={15} /> : <Moon size={15} />}
           </button>
         </div>
       </header>
 
-      {/* WORKSPACE CONTAINER */}
+      {/* Main Studio Body */}
       <div className="flex-1 flex overflow-hidden">
-
-        {/* SIDEBAR NAVIGATION */}
-        <aside className="w-64 border-r border-[var(--border)] bg-[var(--bg-panel)] flex flex-col justify-between py-4 px-3 shrink-0 z-30 space-y-4">
-          <div className="space-y-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-dim)] px-3 mb-2 block">{t.nav}</span>
-            
-            <button
-              onClick={() => setActiveTab('studio')}
-              className={`w-full flex items-center justify-between p-3 rounded-xl transition-all duration-200 cursor-pointer ${
-                activeTab === 'studio'
-                  ? 'bg-[var(--accent)] text-white shadow-md font-bold'
-                  : 'text-[var(--text-soft)] hover:bg-black/5 dark:hover:bg-white/5 hover:text-[var(--text-main)] font-semibold'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <Wand2 size={20} />
-                <div className="text-left">
-                  <span className="block text-sm leading-tight">{t.studioAI}</span>
-                  <span className={`text-[11px] font-normal block ${activeTab === 'studio' ? 'text-white/80' : 'text-[var(--text-dim)]'}`}>{t.studioSub}</span>
-                </div>
-              </div>
-              {activeTab === 'studio' && <ChevronRight size={16} />}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('reader')}
-              className={`w-full flex items-center justify-between p-3 rounded-xl transition-all duration-200 cursor-pointer ${
-                activeTab === 'reader'
-                  ? 'bg-[var(--accent)] text-white shadow-md font-bold'
-                  : 'text-[var(--text-soft)] hover:bg-black/5 dark:hover:bg-white/5 hover:text-[var(--text-main)] font-semibold'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <BookOpen size={20} />
-                <div className="text-left">
-                  <span className="block text-sm leading-tight">{t.reader}</span>
-                  <span className={`text-[11px] font-normal block ${activeTab === 'reader' ? 'text-white/80' : 'text-[var(--text-dim)]'}`}>{t.readerSub}</span>
-                </div>
-              </div>
-              {activeTab === 'reader' && <ChevronRight size={16} />}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('library')}
-              className={`w-full flex items-center justify-between p-3 rounded-xl transition-all duration-200 cursor-pointer ${
-                activeTab === 'library'
-                  ? 'bg-[var(--accent)] text-white shadow-md font-bold'
-                  : 'text-[var(--text-soft)] hover:bg-black/5 dark:hover:bg-white/5 hover:text-[var(--text-main)] font-semibold'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <Library size={20} />
-                <div className="text-left">
-                  <span className="block text-sm leading-tight">{t.library}</span>
-                  <span className={`text-[11px] font-normal block ${activeTab === 'library' ? 'text-white/80' : 'text-[var(--text-dim)]'}`}>{t.librarySub}</span>
-                </div>
-              </div>
-              {activeTab === 'library' && <ChevronRight size={16} />}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('backup')}
-              className={`w-full flex items-center justify-between p-3 rounded-xl transition-all duration-200 cursor-pointer ${
-                activeTab === 'backup'
-                  ? 'bg-[var(--accent)] text-white shadow-md font-bold'
-                  : 'text-[var(--text-soft)] hover:bg-black/5 dark:hover:bg-white/5 hover:text-[var(--text-main)] font-semibold'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <Database size={20} />
-                <div className="text-left">
-                  <span className="block text-sm leading-tight">{t.backup}</span>
-                  <span className={`text-[11px] font-normal block ${activeTab === 'backup' ? 'text-white/80' : 'text-[var(--text-dim)]'}`}>{t.backupSub}</span>
-                </div>
-              </div>
-              {activeTab === 'backup' && <ChevronRight size={16} />}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('watermark')}
-              className={`w-full flex items-center justify-between p-3 rounded-xl transition-all duration-200 cursor-pointer ${
-                activeTab === 'watermark'
-                  ? 'bg-[var(--accent)] text-white shadow-md font-bold'
-                  : 'text-[var(--text-soft)] hover:bg-black/5 dark:hover:bg-white/5 hover:text-[var(--text-main)] font-semibold'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <ShieldCheck size={20} />
-                <div className="text-left">
-                  <span className="block text-sm leading-tight">{t.watermark}</span>
-                  <span className={`text-[11px] font-normal block ${activeTab === 'watermark' ? 'text-white/80' : 'text-[var(--text-dim)]'}`}>{t.watermarkSub}</span>
-                </div>
-              </div>
-              {activeTab === 'watermark' && <ChevronRight size={16} />}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('bench')}
-              className={`w-full flex items-center justify-between p-3 rounded-xl transition-all duration-200 cursor-pointer ${
-                activeTab === 'bench'
-                  ? 'bg-[var(--accent)] text-white shadow-md font-bold'
-                  : 'text-[var(--text-soft)] hover:bg-black/5 dark:hover:bg-white/5 hover:text-[var(--text-main)] font-semibold'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <FlaskConical size={20} />
-                <div className="text-left">
-                  <span className="block text-sm leading-tight">{t.benchNavTitle}</span>
-                  <span className={`text-[11px] font-normal block ${activeTab === 'bench' ? 'text-white/80' : 'text-[var(--text-dim)]'}`}>{t.benchNavSub}</span>
-                </div>
-              </div>
-              {activeTab === 'bench' && <ChevronRight size={16} />}
-            </button>
-          </div>
-
-          <div className="glass-card p-3.5 space-y-2 border border-[var(--border)]">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-dim)] block">{t.securityTitle}</span>
-            <div className="flex items-center gap-1.5 text-xs text-emerald-600 font-bold">
-              <ShieldCheck size={16} /> {t.watermarkActive}
-            </div>
-            <p className="text-[10px] text-[var(--text-dim)]">{t.watermarkDesc}</p>
+        {/* Left Navigation Rail */}
+        <aside className="w-16 border-r border-[var(--border)] bg-[var(--bg-panel)] flex flex-col items-center py-4 justify-between shrink-0 select-none">
+          <div className="space-y-2">
+            {[
+              { id: 'studio', icon: Wand2, label: 'Studio' },
+              { id: 'reader', icon: BookOpen, label: 'Reader' },
+              { id: 'library', icon: Library, label: 'Library' },
+              { id: 'backup', icon: Database, label: 'Backups' },
+              { id: 'watermark', icon: ShieldCheck, label: 'Protect' },
+              { id: 'bench', icon: FlaskConical, label: 'Bench' },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`w-11 h-11 rounded-2xl flex flex-col items-center justify-center transition-all cursor-pointer group relative ${
+                    isActive
+                      ? 'bg-[var(--accent)] text-white shadow-md'
+                      : 'text-[var(--text-soft)] hover:text-[var(--text-main)] hover:bg-[var(--bg-input)]'
+                  }`}
+                  title={tab.label}
+                >
+                  <Icon size={19} />
+                  <span className="text-[9px] mt-0.5 font-bold tracking-tight">{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
         </aside>
 
-        {/* MAIN CONTENT AREA */}
-        <main className="flex-1 flex overflow-hidden bg-[var(--bg-root)]">
+        {/* Content Area */}
+        <main className="flex-1 flex overflow-hidden relative">
           {activeTab === 'studio' && (
-            <div className="flex-1 flex overflow-hidden w-full">
-              
-              {/* LEFT CONTROL PANEL */}
-              {isLeftOpen && (
-                <div className="w-[420px] border-r border-[var(--border)] bg-[var(--bg-panel)] p-5 overflow-y-auto space-y-6 shrink-0 transition-all">
-                  <div className="flex items-center justify-between pb-1 border-b border-[var(--border)]">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-2">
-                      <Wand2 size={16} className="text-[var(--accent)]" /> {t.configTitle}
-                    </span>
-                    <button
-                      onClick={() => setIsLeftOpen(false)}
-                      className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-[var(--text-dim)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
-                      title={t.hidePanel}
-                    >
-                      <PanelLeftClose size={18} />
-                    </button>
-                  </div>
+            <div className="flex-1 flex overflow-hidden">
+              {/* Asset Drawer (Left) */}
+              <AssetDrawer
+                inputMode={inputMode}
+                setInputMode={setInputMode}
+                inputFiles={inputFiles}
+                folderPath={folderPath}
+                setFolderPath={setFolderPath}
+                folderScannedImages={folderScannedImages}
+                selectedInputIndex={selectedInputIndex}
+                onSelectInputItem={handleSelectInputItem}
+                handleInputFilesChange={handleInputFilesChange}
+                handleRemoveInputFile={handleRemoveInputFile}
+                handleClearInputFiles={handleClearInputFiles}
+                inputViewMode={inputViewMode}
+                setInputViewMode={setInputViewMode}
+                handlePickFolder={handlePickFolder}
+                refFile={refFile}
+                refPath={refPath}
+                refPreviewUrl={refPreviewUrl}
+                handleRefFileChange={handleRefFileChange}
+                handleClearRef={handleClearRef}
+                useRefEnabled={useRefEnabled}
+                setUseRefEnabled={setUseRefEnabled}
+                autoRef={autoRef}
+                setAutoRef={setAutoRef}
+                nativeReference={activeConfig.nativeReference}
+                setNativeReference={setNativeReference}
+                panelMode={activeConfig.panelMode}
+                sessionName={sessionName}
+                setSessionName={setSessionName}
+                isOpen={isLeftOpen}
+                onClose={() => setIsLeftOpen(false)}
+                t={t}
+              />
 
-                  {/* Input Source */}
-                  <div className="glass-card p-4 space-y-4">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-dim)]">{t.pageSource}</span>
-                    
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={() => setInputMode('files')}
-                        className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                          inputMode === 'files' ? 'border-[var(--accent)] bg-[var(--accent-glow)] text-[var(--accent)] shadow-sm' : 'border-[var(--border)] text-[var(--text-soft)] hover:border-[var(--border-lit)]'
-                        }`}
-                      >
-                        <ImageIcon size={16} /> {t.pagesMode}
-                      </button>
-
-                      <button
-                        onClick={() => setInputMode('folder')}
-                        className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                          inputMode === 'folder' ? 'border-[var(--accent)] bg-[var(--accent-glow)] text-[var(--accent)] shadow-sm' : 'border-[var(--border)] text-[var(--text-soft)] hover:border-[var(--border-lit)]'
-                        }`}
-                      >
-                        <FolderUp size={16} /> {t.folderMode}
-                      </button>
-                    </div>
-
-                    {/* CUSTOM STYLED FILE INPUT (Hides browser native 'Elegir archivos') */}
-                    {inputMode === 'files' ? (
-                      <label className="w-full flex items-center justify-between p-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--accent)] cursor-pointer text-xs transition-all shadow-xs">
-                        <span className="font-semibold text-[var(--text-soft)] truncate">
-                          {inputFiles.length > 0 ? `${inputFiles.length} ${t.filesSelected}` : t.selectPages}
-                        </span>
-                        <span className="px-3.5 py-1.5 rounded-lg bg-[var(--accent)] text-white font-bold text-xs shrink-0 shadow-xs">
-                          {t.browseFiles}
-                        </span>
-                        <input
-                          type="file"
-                          multiple
-                          accept="image/*"
-                          onChange={(e) => handleInputFilesChange(e.target.files)}
-                          className="hidden"
-                        />
-                      </label>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          placeholder="C:\Folder\Path"
-                          value={folderPath}
-                          onChange={(e) => setFolderPath(e.target.value)}
-                          className="flex-1 px-3.5 py-2.5 rounded-xl text-xs font-mono"
-                        />
-                        <button
-                          onClick={handlePickFolder}
-                          className="px-3.5 py-2.5 rounded-xl bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm shrink-0"
-                          title={t.browseFolder}
-                        >
-                          <FolderUp size={15} /> {t.browseFolder}
-                        </button>
-                      </div>
-                    )}
-
-                    {/* INPUT QUEUE INSPECTION */}
-                    {((inputMode === 'files' && inputFiles.length > 0) || (inputMode === 'folder' && folderScannedImages.length > 0)) && (
-                      <div className="space-y-2 pt-2 border-t border-[var(--border)]">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-1.5">
-                            <ImageIcon size={14} className="text-[var(--accent)]" />
-                            {inputMode === 'files' ? `${inputFiles.length} ${t.inputImagesCount}` : `${folderScannedImages.length} ${t.inputFolderCount}`}
-                          </span>
-
-                          <div className="flex items-center gap-1 bg-[var(--bg-input)] p-1 rounded-lg border border-[var(--border)]">
-                            <button
-                              onClick={() => setInputViewMode('list')}
-                              className={`p-1 rounded-md transition-all cursor-pointer ${
-                                inputViewMode === 'list' ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--text-soft)] hover:text-[var(--text-main)]'
-                              }`}
-                              title={t.viewList}
-                            >
-                              <List size={14} />
-                            </button>
-                            <button
-                              onClick={() => setInputViewMode('grid')}
-                              className={`p-1 rounded-md transition-all cursor-pointer ${
-                                inputViewMode === 'grid' ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--text-soft)] hover:text-[var(--text-main)]'
-                              }`}
-                              title={t.viewGrid}
-                            >
-                              <LayoutGrid size={14} />
-                            </button>
-                          </div>
-                        </div>
-
-                        {inputViewMode === 'list' && (
-                          <div className="max-h-40 overflow-y-auto space-y-1 pr-1 border border-[var(--border)] rounded-xl p-2 bg-[var(--bg-card)]">
-                            {inputMode === 'files' ? (
-                              Array.from(inputFiles).map((file, idx) => (
-                                <div
-                                  key={idx}
-                                  className="flex items-center justify-between p-2 rounded-lg bg-[var(--bg-panel)] border border-[var(--border)] text-xs group hover:border-[var(--accent)] transition-colors"
-                                >
-                                  <div className="flex items-center gap-2 overflow-hidden">
-                                    <span className="w-5 h-5 rounded-full bg-[var(--accent-glow)] text-[var(--accent)] text-[10px] font-bold flex items-center justify-center shrink-0 font-mono">
-                                      {idx + 1}
-                                    </span>
-                                    <span className="font-mono text-xs truncate text-[var(--text-main)]" title={file.name}>
-                                      {file.name}
-                                    </span>
-                                  </div>
-                                  <button
-                                    onClick={() => handleRemoveInputFile(idx)}
-                                    className="p-1 rounded-md hover:bg-rose-500/10 text-[var(--text-dim)] hover:text-rose-500 transition-colors cursor-pointer"
-                                  >
-                                    <X size={13} />
-                                  </button>
-                                </div>
-                              ))
-                            ) : (
-                              folderScannedImages.map((img, idx) => (
-                                <div
-                                  key={idx}
-                                  className="flex items-center justify-between p-2 rounded-lg bg-[var(--bg-panel)] border border-[var(--border)] text-xs hover:border-[var(--accent)] transition-colors"
-                                >
-                                  <div className="flex items-center gap-2 overflow-hidden">
-                                    <span className="w-5 h-5 rounded-full bg-[var(--accent-glow)] text-[var(--accent)] text-[10px] font-bold flex items-center justify-center shrink-0 font-mono">
-                                      {idx + 1}
-                                    </span>
-                                    <span className="font-mono text-xs truncate text-[var(--text-main)]" title={img.name}>
-                                      {img.name}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        )}
-
-                        {inputViewMode === 'grid' && (
-                          <div className="max-h-44 overflow-y-auto grid grid-cols-3 gap-2 p-2 border border-[var(--border)] rounded-xl bg-[var(--bg-card)]">
-                            {inputMode === 'files' ? (
-                              Array.from(inputFiles).map((file, idx) => {
-                                const previewUrl = URL.createObjectURL(file);
-                                return (
-                                  <div
-                                    key={idx}
-                                    className="relative rounded-lg overflow-hidden border border-[var(--border)] bg-black/20 group h-20"
-                                  >
-                                    <img src={previewUrl} alt={file.name} className="w-full h-full object-cover" />
-                                    <button
-                                      onClick={() => handleRemoveInputFile(idx)}
-                                      className="absolute top-1 right-1 p-1 rounded-full bg-black/75 text-white opacity-0 group-hover:opacity-100 hover:bg-rose-600 transition-all cursor-pointer"
-                                    >
-                                      <X size={11} />
-                                    </button>
-                                  </div>
-                                );
-                              })
-                            ) : (
-                              folderScannedImages.map((img, idx) => (
-                                <div
-                                  key={idx}
-                                  className="relative rounded-lg overflow-hidden border border-[var(--border)] bg-black/20 group h-20"
-                                >
-                                  <img src={img.url} alt={img.name} className="w-full h-full object-cover" />
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    <div>
-                      <label className="text-xs font-bold text-[var(--text-soft)]">{t.sessionName}</label>
-                      <input
-                        type="text"
-                        value={sessionName}
-                        onChange={(e) => setSessionName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl text-xs mt-1 font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  {/* COLORIZATION MODES */}
-                  <div className="glass-card p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-1.5">
-                        <Award size={15} className="text-[var(--accent)]" /> {t.colorMode}
-                      </span>
-                    </div>
-
-                    <div className="space-y-2">
-                      {PUBLIC_MODES.map((mode) => {
-                        const info = t.modes[mode.id] || {};
-                        const IconComp = mode.iconComponent;
-                        return (
-                          <div
-                            key={mode.id}
-                            onClick={() => setSelectedModeId(mode.id)}
-                            className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 relative ${
-                              selectedModeId === mode.id
-                                ? 'border-[var(--accent)] bg-[var(--accent-glow)] ring-2 ring-[var(--accent)]/30 shadow-md'
-                                : 'border-[var(--border)] hover:border-[var(--border-lit)] bg-[var(--bg-card)]'
-                            }`}
-                          >
-                            <div className={`w-9 h-9 rounded-xl bg-gradient-to-tr ${mode.color} flex items-center justify-center text-white shrink-0 shadow-sm`}>
-                              {IconComp ? <IconComp size={18} /> : (mode.icon || '🎨')}
-                            </div>
-
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between gap-1">
-                                <h4 className="text-xs font-bold text-[var(--text-main)] truncate">{info.name}</h4>
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/10 dark:bg-white/10 text-[var(--accent)] shrink-0">
-                                  {info.badge}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-[var(--text-dim)] mt-0.5 leading-tight">{info.description}</p>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* COLOR REFERENCE SECTION */}
-                  {currentMode.useRef && (
-                    <div className="glass-card p-4 space-y-4 border-2 border-[var(--accent)]/50">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold uppercase tracking-wider text-[var(--accent)] flex items-center gap-1.5">
-                          🎨 {t.refSection}
-                        </span>
-                      </div>
-
-                      <div className="space-y-3">
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => handleRefFileChange(e.target.files[0])}
-                          className="w-full text-xs text-[var(--text-soft)] file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[var(--accent)] file:text-white hover:file:bg-[var(--accent-hover)] file:cursor-pointer"
-                        />
-
-                        {(refPreviewUrl || refPath) && (
-                          <div className="relative rounded-2xl overflow-hidden border border-[var(--border)] h-32 bg-black/10 group">
-                            <img
-                              src={refPreviewUrl || `/api/media?path=${refPath}`}
-                              alt="Reference"
-                              className="w-full h-full object-contain"
-                            />
-                            <button
-                              onClick={() => { setRefFile(null); setRefPath(''); setRefPreviewUrl(null); }}
-                              className="absolute top-2 right-2 p-1.5 rounded-full bg-black/75 text-white hover:bg-rose-600 transition-colors cursor-pointer"
-                            >
-                              <X size={14} />
-                            </button>
-                          </div>
-                        )}
-
-                        <PaletteExtractor referenceFile={refFile} referencePath={refPath} lang={lang} />
-
-                        <label className="flex items-center gap-2 text-xs text-[var(--text-soft)] cursor-pointer font-semibold pt-1">
-                          <input type="checkbox" checked={autoRef} onChange={(e) => setAutoRef(e.target.checked)} className="accent-[var(--accent)]" />
-                          🔗 {t.autoRef}
-                        </label>
-                      </div>
-                    </div>
-                  )}
-
-                </div>
-              )}
-
-              {/* CENTRAL CANVAS VISUALIZER */}
-              <div className="flex-1 p-6 flex flex-col items-center justify-center overflow-hidden bg-black/5 relative">
-                
+              {/* Central Comparison & Instant Viewport Area */}
+              <div className="flex-1 flex flex-col overflow-hidden bg-black/5 relative">
                 {!isLeftOpen && (
                   <button
                     onClick={() => setIsLeftOpen(true)}
-                    className="absolute top-4 left-4 z-20 px-3 py-2 rounded-xl glass-card text-[var(--text-soft)] hover:text-[var(--accent)] shadow-md transition-all cursor-pointer flex items-center gap-2 text-xs font-bold"
+                    className="absolute top-4 left-4 z-20 px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] text-[var(--text-soft)] hover:text-[var(--accent)] shadow-md transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold"
                   >
-                    <PanelLeftOpen size={18} /> {t.showModes}
+                    <PanelLeftOpen size={15} />
+                    <span>{t.tabPages || 'Assets'}</span>
                   </button>
                 )}
 
                 {!isRightOpen && (
                   <button
                     onClick={() => setIsRightOpen(true)}
-                    className="absolute top-4 right-4 z-20 px-3 py-2 rounded-xl glass-card text-[var(--text-soft)] hover:text-[var(--accent)] shadow-md transition-all cursor-pointer flex items-center gap-2 text-xs font-bold"
+                    className="absolute top-4 right-4 z-20 px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] text-[var(--text-soft)] hover:text-[var(--accent)] shadow-md transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold"
                   >
-                    <PanelRightOpen size={18} /> {t.showPipeline}
+                    <PanelRightOpen size={15} />
+                    <span>{t.pipelineTitle || 'Settings'}</span>
                   </button>
                 )}
 
-                <div className="w-full h-full flex flex-col justify-between max-w-6xl space-y-4">
-                  
-                  {(isGenerating || batchProgress.status) && (
-                    <div className="glass-panel p-5 space-y-4 border-2 border-[var(--accent)] animate-fade-in shadow-xl shrink-0 rounded-2xl bg-[var(--bg-panel)]">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
-                        <div className="flex items-center gap-3 overflow-hidden">
-                          <span className={`p-2.5 rounded-xl shrink-0 shadow-xs ${
-                            isGenerating ? 'bg-[var(--accent-glow)] text-[var(--accent)]' : 'bg-emerald-500/15 text-emerald-600'
-                          }`}>
-                            {isGenerating ? (
-                              <Sparkles size={20} className="animate-spin" />
-                            ) : (
-                              <CheckCircle2 size={20} />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-dim)]">
-                                {t.sessionName || 'Sesión'}:
-                              </span>
-                              <span className="text-xs font-mono font-bold text-[var(--accent)] truncate max-w-[200px]">
-                                {sessionName}
-                              </span>
-                            </div>
-                            <h4 className="text-sm font-bold text-[var(--text-main)] truncate">
-                              {isGenerating
-                                ? (batchProgress.stats.current_file ? `${batchProgress.stats.stage || 'Procesando'}: ${batchProgress.stats.current_file}` : (batchProgress.status || t.progressProcessing))
-                                : (batchProgress.status || '✨ Generación completada')}
-                            </h4>
-                          </div>
-                        </div>
+                {/* Configuration Tabs */}
+                <ConfigTabsBar
+                  tabs={configTabs}
+                  activeTabId={activeConfigTabId}
+                  queueJobs={queueState.jobs}
+                  onSelectTab={(id) => { setActiveConfigTabId(id); setCompareItem(null); }}
+                  onDuplicateTab={(id) => setConfigTabs((tabs) => duplicateTab(tabs, id))}
+                  onRenameTab={(id, name) => setConfigTabs((tabs) => renameTab(tabs, id, name))}
+                  onRemoveTab={(id) => {
+                    const result = removeTab(configTabs, id);
+                    if (!result.removed) {
+                      addToast('At least one configuration tab is required', 'warning');
+                      return;
+                    }
+                    setConfigTabsState((prev) => ({ tabs: result.tabs, activeId: prev.activeId === id ? result.nextActiveId : prev.activeId }));
+                  }}
+                  t={t}
+                />
 
-                        <div className="flex items-center gap-2.5 font-mono text-xs shrink-0 self-end sm:self-auto">
-                          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border)] text-[var(--text-soft)]">
-                            <Clock size={14} className="text-[var(--text-dim)]" />
-                            <span className="font-bold">{isGenerating ? (batchProgress.stats.elapsed || '00:00') : `Tiempo Total: ${batchProgress.stats.elapsed || '00:00'}`}</span>
-                          </div>
+                {/* Central Canvas */}
+                <ComparisonCanvas
+                  beforeImage={selectedGalleryItem ? (selectedGalleryItem.original_url || currentOriginalUrl) : currentOriginalUrl}
+                  afterImage={selectedGalleryItem ? selectedGalleryItem.url : null}
+                  comparisonMode={comparisonMode}
+                  setComparisonMode={setComparisonMode}
+                  compareItem={compareItem}
+                  onClearCompare={() => setCompareItem(null)}
+                  stages={selectedGalleryItem?.stages || []}
+                  selectedGalleryItem={selectedGalleryItem}
+                  onReapplyConfig={handleReapplyConfig}
+                  onRebuildPage={handleRebuildPage}
+                  onPinSeed={handlePinSeed}
+                  currentFilename={selectedGalleryItem?.name || (inputMode === 'files' ? inputFiles[selectedInputIndex]?.name : folderScannedImages[selectedInputIndex]?.name)}
+                  sidebarSettings={{
+                    pipeline,
+                    prompt,
+                    steps,
+                    cfg,
+                    megapixels,
+                    selectedEngine,
+                    selectedEncoder,
+                    draftRefine,
+                    draftSource,
+                    draftStyle,
+                    panelMode,
+                    panelUpscale,
+                    seed: seedMode === 'pinned' ? (pinnedSeed.trim() !== '' ? Number(pinnedSeed.trim()) : null) : null,
+                    v2Spec,
+                    restorationVariant,
+                    restorationDefaultVariant: restorationCatalog.defaultVariant,
+                    useRefEnabled,
+                    autoRef,
+                    refPath,
+                    refDigest
+                  }}
+                  t={t}
+                />
 
-                          {isGenerating ? (
-                            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-glow)] border border-[var(--accent)]/30 text-[var(--accent)] font-bold shadow-xs">
-                              <Hourglass size={14} />
-                              <span>ETA {batchProgress.stats.eta || '--:--'}</span>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 font-bold shadow-xs">
-                              <Check size={14} />
-                              <span>Completado</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <div className="w-full bg-black/10 dark:bg-white/10 h-3.5 rounded-full overflow-hidden p-0.5 border border-[var(--border)]">
-                          <div
-                            className={`h-full transition-all duration-300 rounded-full shadow-sm ${
-                              isGenerating ? 'bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-600' : 'bg-gradient-to-r from-emerald-500 to-teal-500'
-                            }`}
-                            style={{ width: `${isGenerating ? (batchProgress.stats.percent || 0) : 100}%` }}
-                          />
-                        </div>
-
-                        <div className="flex items-center justify-between text-xs font-mono font-semibold text-[var(--text-soft)]">
-                          <span>{t.pageOf || 'Página'} {batchProgress.stats.done || 0} / {batchProgress.stats.total || 0}</span>
-                          <span className="text-[var(--accent)] font-bold">{isGenerating ? (batchProgress.stats.percent || 0) : 100}%</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between shrink-0">
-                    <div>
-                      <h2 className="font-bold text-xl text-[var(--text-main)]">{t.visualizerTitle} {currentModeInfo.name}</h2>
-                      <p className="text-xs text-[var(--text-dim)] font-medium">{t.visualizerDesc}</p>
-                    </div>
-                  </div>
-
-                  <BeforeAfterSlider
-                    beforeImage={viewStage?.url || (selectedGalleryItem ? (selectedGalleryItem.original_url || currentOriginalUrl) : currentOriginalUrl)}
-                    afterImage={selectedGalleryItem ? selectedGalleryItem.url : null}
-                    lang={lang}
-                  />
-
-                  {selectedGalleryItem?.stages?.length > 0 && (
-                    <div className="shrink-0">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-1.5 mb-2">
-                        <ImageIcon size={13} className="text-[var(--accent)]" /> {t.pipelineStages}
-                      </span>
-                      <div className="flex gap-2.5 overflow-x-auto pb-1.5">
-                        {[{ label: 'original', url: selectedGalleryItem.original_url || currentOriginalUrl },
-                          ...selectedGalleryItem.stages].map((s) => (
-                          <div
-                            key={s.label}
-                            onClick={() => setViewStage(s.label === 'original' ? null : s)}
-                            className={`shrink-0 cursor-pointer rounded-lg overflow-hidden border transition-all ${
-                              (s.label === 'original' ? viewStage === null : viewStage?.url === s.url)
-                                ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/40' : 'border-[var(--border)] hover:border-[var(--border-lit)]'
-                            }`}
-                          >
-                            <img src={s.url} alt={s.label} className="h-16 w-24 object-cover" />
-                            <div className="text-[10px] text-center font-bold py-1 px-1 text-[var(--text-soft)]">{stageName(s.label)}</div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {gallery.length > 0 && (
-                    <div className="shrink-0">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-1.5 mb-2">
-                        <ImageIcon size={13} className="text-[var(--accent)]" /> {t.galleryTitle} ({gallery.length})
-                      </span>
-                      <div className="flex gap-2.5 overflow-x-auto pb-1.5">
-                        {gallery.map((item, idx) => (
-                          <div
-                            key={idx}
-                            onClick={() => {
-                              setSelectedGalleryItem(item);
-                              setViewStage(null);
-                              if (item.original_url) {
-                                setCurrentOriginalUrl(item.original_url);
-                              }
-                            }}
-                            className={`relative group cursor-pointer shrink-0 rounded-xl overflow-hidden border transition-all ${
-                              selectedGalleryItem?.url === item.url ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/40' : 'border-[var(--border)] hover:border-[var(--border-lit)]'
-                            }`}
-                          >
-                            <img src={item.url} alt={item.name} className="h-20 w-32 object-cover" />
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setRefPath(item.full_path);
-                                setRefFile(null);
-                                setRefPreviewUrl(item.url);
-                                addToast(t.toastRefPinned, 'success');
-                              }}
-                              title={t.useAsRef}
-                              className="absolute top-1 right-1 p-1.5 rounded-lg bg-black/75 text-white opacity-0 group-hover:opacity-100 hover:bg-[var(--accent)] transition-all cursor-pointer"
-                            >
-                              <Wand2 size={12} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
+                {/* Bottom Dock: history strip, queue, measured stage info */}
+                <BottomDock
+                  tabs={dockTabs}
+                  activeTabId={dockTab}
+                  onTabChange={setDockTab}
+                  collapsed={dockCollapsed}
+                  onToggleCollapsed={setDockCollapsed}
+                  height={dockHeight}
+                  onHeightChange={setDockHeight}
+                />
               </div>
 
-              {/* RIGHT SIDEBAR (FLUX PIPELINE) */}
-              {isRightOpen && (
-                <div className="w-[400px] border-l border-[var(--border)] bg-[var(--bg-panel)] flex flex-col shrink-0 transition-all">
-                  <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border)] shrink-0">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-2">
-                      <Layers size={16} className="text-[var(--accent)]" /> {t.pipelineTitle}
-                    </span>
-                    <button
-                      onClick={() => setIsRightOpen(false)}
-                      className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-[var(--text-dim)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
-                      title={t.hidePanel}
-                    >
-                      <PanelRightClose size={18} />
-                    </button>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto p-5 space-y-5">
-                    {/* PROMPT */}
-                    <div className="glass-card p-4 space-y-2">
-                      <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-dim)] block">{t.promptLabel}</label>
-                      <textarea
-                        value={prompt}
-                        onChange={(e) => setPrompt(e.target.value)}
-                        disabled={isGenerating}
-                        rows={3}
-                        className="w-full px-3 py-2.5 rounded-xl text-xs leading-relaxed bg-[var(--bg-input)] border border-[var(--border)] text-[var(--text-main)] font-medium resize-none"
-                      />
-                      <p className="text-[10px] text-[var(--text-dim)]">{t.promptHint}</p>
-                    </div>
-
-                    {/* SAMPLING */}
-                    <div className="glass-card p-4 space-y-4">
-                      <SliderRow label={t.stepsLabel} value={steps} min={1} max={4} step={1}
-                        onChange={setSteps} disabled={isGenerating} />
-                      <SliderRow label={t.cfgLabel} value={cfg} min={1} max={2.0} step={0.05}
-                        onChange={setCfg} disabled={isGenerating} format={(v) => v.toFixed(2)} />
-                      <SliderRow label={t.megapixelsLabel} value={megapixels} min={0.5} max={2.0} step={0.1}
-                        onChange={setMegapixels} disabled={isGenerating} format={(v) => `${v.toFixed(1)} MP`} />
-                    </div>
-
-                    {/* ENGINE */}
-                    <div className="glass-card p-4 space-y-3">
-                      <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-dim)] block">{t.engineLabel}</label>
-                      <div className="grid grid-cols-2 gap-2">
-                        {['fp8', 'nvfp4'].map((id) => (
-                          <button
-                            key={id}
-                            onClick={() => setSelectedEngine(id)}
-                            disabled={isGenerating}
-                            title={id === 'fp8' ? t.engineFp8 : t.engineNvfp4}
-                            className={`py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                              selectedEngine === id ? 'border-[var(--accent)] bg-[var(--accent-glow)] text-[var(--accent)] shadow-sm' : 'border-[var(--border)] text-[var(--text-soft)] hover:border-[var(--border-lit)]'
-                            }`}
-                          >
-                            {id.toUpperCase()}
-                          </button>
-                        ))}
-                      </div>
-                      <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-dim)] block pt-1">{t.encoderLabel}</label>
-                      <div className="grid grid-cols-2 gap-2">
-                        {['fp4', 'bf16'].map((id) => (
-                          <button
-                            key={id}
-                            onClick={() => setSelectedEncoder(id)}
-                            disabled={isGenerating}
-                            title={id === 'fp4' ? t.encoderFp4 : t.encoderBf16}
-                            className={`py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                              selectedEncoder === id ? 'border-[var(--accent)] bg-[var(--accent-glow)] text-[var(--accent)] shadow-sm' : 'border-[var(--border)] text-[var(--text-soft)] hover:border-[var(--border-lit)]'
-                            }`}
-                          >
-                            {id.toUpperCase()}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* DRAFT REFINE */}
-                    <div className="glass-card p-4 space-y-2">
-                      <label className="flex items-center gap-2 text-xs text-[var(--text-soft)] cursor-pointer font-semibold">
-                        <input type="checkbox" checked={draftRefine} onChange={(e) => setDraftRefine(e.target.checked)} disabled={isGenerating} className="accent-[var(--accent)]" />
-                        🖌 {t.draftRefine}
-                      </label>
-                      {draftRefine && (
-                        <select
-                          value={draftSource}
-                          onChange={(e) => setDraftSource(e.target.value)}
-                          disabled={isGenerating}
-                          className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--bg-input)] border border-[var(--border)] text-[var(--text-main)] font-semibold cursor-pointer"
-                        >
-                          <option value="mcv2official">{t.draftSourcePlain}</option>
-                          <option value="mcv2enh">{t.draftSourceEnh}</option>
-                        </select>
-                      )}
-                      {draftRefine && draftSource === 'mcv2enh' && (
-                        <div>
-                          <label className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-dim)] block mb-1">{t.draftStyleLabel}</label>
-                          <select
-                            value={draftStyle}
-                            onChange={(e) => setDraftStyle(e.target.value)}
-                            disabled={isGenerating}
-                            className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--bg-input)] border border-[var(--border)] text-[var(--text-main)] font-semibold cursor-pointer capitalize"
-                          >
-                          {DRAFT_STYLES.map((s) => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
-                          </select>
-                        </div>
-                      )}
-                      <p className="text-[10px] text-[var(--text-dim)] leading-snug">{t.draftRefineNote}</p>
-                    </div>
-
-                    {/* PANEL PIPELINE */}
-                    <div className="glass-card p-4 space-y-2">
-                      <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-dim)] block">{t.panelLabel}</label>
-                      <label className="flex items-center gap-2 text-xs text-[var(--text-soft)] cursor-pointer font-semibold">
-                        <input type="checkbox" checked={panelMode} onChange={(e) => setPanelMode(e.target.checked)} disabled={isGenerating} className="accent-[var(--accent)]" />
-                        🧩 {t.panelMode}
-                      </label>
-                      {panelMode && (
-                        <label className="flex items-center gap-2 text-xs text-[var(--text-soft)] cursor-pointer font-semibold pl-6">
-                          <input type="checkbox" checked={panelUpscale} onChange={(e) => setPanelUpscale(e.target.checked)} disabled={isGenerating} className="accent-[var(--accent)]" />
-                          ✨ {t.panelUpscale}
-                        </label>
-                      )}
-                      <p className="text-[10px] text-[var(--text-dim)] leading-snug">{t.panelModeNote}</p>
-                    </div>
-
-                    {/* OUTPUT */}
-                    <div className="glass-card p-4 space-y-3">
-                      <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-dim)] block">{t.outputFormat}</label>
-                      <select
-                        value={outputFormat}
-                        onChange={(e) => setOutputFormat(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--bg-input)] border border-[var(--border)] text-[var(--text-main)] font-semibold cursor-pointer"
-                      >
-                        <option value="png">{t.formatPng}</option>
-                        <option value="same_as_input">{t.formatSame}</option>
-                        <option value="jpeg">{t.formatJpeg}</option>
-                        <option value="webp_lossless">{t.formatWebpLossless}</option>
-                        <option value="webp">{t.formatWebp}</option>
-                      </select>
-                      <label className="flex items-center gap-2 text-xs text-[var(--text-soft)] cursor-pointer font-semibold">
-                        <input type="checkbox" checked={watermark} onChange={(e) => setWatermark(e.target.checked)} disabled={isGenerating} className="accent-[var(--accent)]" />
-                        🛡 {t.watermarkLabel}
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* EXECUTE (pinned footer) */}
-                  <div className="p-5 border-t border-[var(--border)] shrink-0">
-                    {!isGenerating ? (
-                      <button
-                        onClick={handleStartGenerate}
-                        className="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-sm shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <Play size={18} fill="white" /> {t.btnStart}
-                      </button>
-                    ) : (
-                      <button
-                        onClick={handleCancelGenerate}
-                        className="w-full py-4 rounded-2xl bg-rose-600 text-white font-bold text-sm shadow-xl hover:bg-rose-700 transition-all flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <Square size={18} fill="white" /> {t.btnCancel}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
+              {/* Pipeline Settings Sidebar (Right — Source of Truth) */}
+              <PipelineConfigSidebar
+                pipeline={pipeline}
+                setPipeline={setPipeline}
+                catalog={catalog}
+                v2Spec={v2Spec}
+                setV2Spec={setV2Spec}
+                v2Effective={selectedGalleryItem?.run?.sampling || null}
+                restorationVariant={restorationVariant}
+                setRestorationVariant={setRestorationVariant}
+                restorationAppliedProfile={selectedGalleryItem?.run?.restoration_profile || null}
+                hasSelectedRun={Boolean(selectedGalleryItem?.run)}
+                seedMode={seedMode}
+                setSeedMode={setSeedMode}
+                pinnedSeed={pinnedSeed}
+                setPinnedSeed={setPinnedSeed}
+                prompt={prompt}
+                setPrompt={setPrompt}
+                steps={steps}
+                setSteps={setSteps}
+                cfg={cfg}
+                setCfg={setCfg}
+                megapixels={megapixels}
+                setMegapixels={setMegapixels}
+                selectedEngine={selectedEngine}
+                setSelectedEngine={setSelectedEngine}
+                selectedEncoder={selectedEncoder}
+                setSelectedEncoder={setSelectedEncoder}
+                draftRefine={draftRefine}
+                setDraftRefine={setDraftRefine}
+                draftSource={draftSource}
+                setDraftSource={setDraftSource}
+                draftStyle={draftStyle}
+                setDraftStyle={setDraftStyle}
+                paletteMode={activeConfig.paletteMode}
+                setPaletteMode={setPaletteMode}
+                panelMode={panelMode}
+                setPanelMode={setPanelMode}
+                panelUpscale={panelUpscale}
+                setPanelUpscale={setPanelUpscale}
+                outputFormat={outputFormat}
+                setOutputFormat={setOutputFormat}
+                watermark={watermark}
+                setWatermark={setWatermark}
+                castPageUrl={currentOriginalUrl}
+                castResolvePageBlob={handleCastResolvePageBlob}
+                castBankScope={sessionName}
+                isGenerating={isGenerating}
+                handleStartGenerate={handleStartGenerate}
+                handleCancelGenerate={handleCancelGenerate}
+                cancelVisible={cancelVisible}
+                isOpen={isRightOpen}
+                onClose={() => setIsRightOpen(false)}
+                t={t}
+              />
             </div>
           )}
 
-          {activeTab === 'reader' && <div className="flex-1 p-6 overflow-y-auto w-full h-full"><MangaReaderView onToast={addToast} lang={lang} /></div>}
-          {activeTab === 'library' && <div className="flex-1 p-6 overflow-y-auto w-full h-full"><LibraryView onToast={addToast} lang={lang} /></div>}
-          {activeTab === 'backup' && <div className="flex-1 p-6 overflow-y-auto w-full h-full"><BackupView onToast={addToast} lang={lang} /></div>}
-          {activeTab === 'watermark' && <div className="flex-1 p-6 overflow-y-auto w-full h-full"><WatermarkView onToast={addToast} lang={lang} /></div>}
-          {activeTab === 'bench' && <div className="flex-1 p-6 overflow-y-auto w-full h-full"><BenchView onToast={addToast} lang={lang} /></div>}
+          {activeTab === 'reader' && <MangaReaderView t={t} />}
+          {activeTab === 'library' && <LibraryView t={t} />}
+          {activeTab === 'backup' && <BackupView t={t} />}
+          {activeTab === 'watermark' && <WatermarkView t={t} />}
+          {activeTab === 'bench' && <BenchView t={t} />}
         </main>
       </div>
 
-      {/* TOAST NOTIFICATIONS */}
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-3 pointer-events-none">
-        {toasts.map((tItem) => (
+      {/* Global Toast Notifications Container */}
+      <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">
+        {toasts.map((toast) => (
           <div
-            key={tItem.id}
-            className={`px-5 py-3.5 rounded-2xl text-xs font-bold text-white shadow-2xl pointer-events-auto flex items-center gap-3 animate-fade-in ${
-              tItem.type === 'error' ? 'bg-rose-600' : tItem.type === 'warning' ? 'bg-amber-600' : 'bg-emerald-600'
+            key={toast.id}
+            className={`px-4 py-2.5 rounded-xl shadow-xl text-xs font-semibold backdrop-blur-md border animate-fade-in pointer-events-auto flex items-center justify-between gap-3 ${
+              toast.type === 'error'
+                ? 'bg-rose-500/90 text-white border-rose-600'
+                : toast.type === 'success'
+                ? 'bg-emerald-600/90 text-white border-emerald-700'
+                : toast.type === 'warning'
+                ? 'bg-amber-500/90 text-white border-amber-600'
+                : 'bg-zinc-800/90 text-white border-zinc-700'
             }`}
           >
-            {tItem.message}
+            <span>{toast.message}</span>
+            <button
+              onClick={() => setToasts((prev) => prev.filter((it) => it.id !== toast.id))}
+              className="text-white/80 hover:text-white cursor-pointer"
+            >
+              ✕
+            </button>
           </div>
         ))}
       </div>
-
     </div>
   );
 }
+
+
+
+

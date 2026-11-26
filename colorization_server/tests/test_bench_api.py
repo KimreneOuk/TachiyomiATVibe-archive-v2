@@ -44,7 +44,7 @@ def test_bench_engines_catalog(svc):
     assert body["queue_max"] == 2
     # the phone contract stays untouched by the bench catalog
     caps = requests.get(f"{svc.base}/api/lan/v1/capabilities", timeout=5).json()
-    assert {e["id"] for e in caps["engines"]} == {"mcv2enh", "flux2klein"}
+    assert {e["id"] for e in caps["engines"]} == {"mcv2enh", "flux2klein", "flux3pdd"}
 
 
 def test_bench_compare_submit_poll_result_history(svc):
@@ -140,13 +140,30 @@ def test_bench_flux2_draft_refine_runs_mcv2_first(svc):
                       data={"engines": "flux2klein", "f2_draft_refine": "true"}, timeout=10)
     job_id = r.json()["jobs"]["flux2klein"]
     record = bench_settle(svc.base, job_id)
-    assert record["status"] == "done" and record["result"]["draft"]["engine"] == "mcv2official"
+    assert record["status"] == "done" and record["result"]["draft"]["engine"] == "mcv2enh"
     # pipeline stages travel through meta for the UIs to render
     stages = record["result"]["draft"]["stages"]
-    assert [s["label"] for s in stages] == ["ffdnnet", "mcv2_draft"]
+    assert [s["label"] for s in stages] == ["mcv2enh_draft"]
     assert all(s["url"].startswith("/runs/") for s in stages)
 
-    # the draft stage ran through the shared mcv2official service before flux
+    # the draft stage ran through the shared mcv2enh service before flux
+    draft_runs = [rec for rec in svc.records()
+                  if rec.get("draft") and rec["params"].get("draft_source") == "mcv2enh"]
+    assert len(draft_runs) == 1 and draft_runs[0]["engine"] == "flux2klein"
+
+
+def test_bench_flux2_draft_source_official(svc):
+    r = requests.post(f"{svc.base}/api/bench/jobs",
+                      files={"image": ("page.png", PAGE, "image/png")},
+                      data={"engines": "flux2klein", "f2_draft_refine": "true",
+                            "f2_draft_source": "mcv2official"},
+                      timeout=10)
+    job_id = r.json()["jobs"]["flux2klein"]
+    record = bench_settle(svc.base, job_id)
+    assert record["status"] == "done" and record["result"]["draft"]["engine"] == "mcv2official"
+    stages = record["result"]["draft"]["stages"]
+    assert [s["label"] for s in stages] == ["ffdnnet", "mcv2_draft"]
+
     draft_runs = [rec for rec in svc.records()
                   if rec.get("draft") and rec["params"].get("draft_source") == "mcv2official"]
     assert len(draft_runs) == 1 and draft_runs[0]["engine"] == "flux2klein"
@@ -167,7 +184,7 @@ def test_bench_flux2_draft_source_enhanced(svc):
 
     draft_runs = [rec for rec in svc.records()
                   if rec.get("draft") and rec["params"].get("draft_source") == "mcv2enh"]
-    assert len(draft_runs) == 1 and draft_runs[0]["engine"] == "flux2klein"
+    assert len(draft_runs) >= 1 and draft_runs[-1]["engine"] == "flux2klein"
 
 
 def test_bench_cancel_unknown_and_finished(svc):
@@ -181,3 +198,48 @@ def test_bench_cancel_unknown_and_finished(svc):
     assert bench_settle(svc.base, job_id)["status"] == "done"
     r = requests.post(f"{svc.base}/api/bench/jobs/{job_id}/cancel", timeout=5)
     assert r.status_code == 409 and "already" in r.json()["detail"]
+
+
+def test_bench_catalog_advertises_v2_params(svc):
+    body = requests.get(f"{svc.base}/api/bench/engines", timeout=5).json()
+    flux = next(e for e in body["engines"] if e["id"] == "flux2klein")
+    keys = {p["key"] for p in flux["params"]}
+    assert {"f2_evaluations", "f2_strength", "f2_draft_chroma",
+            "f2_restoration_variant"} <= keys
+
+
+def test_bench_gated_v2_spec_refused_without_queuing(svc):
+    r = requests.post(f"{svc.base}/api/bench/jobs",
+                      files={"image": ("page.png", PAGE, "image/png")},
+                      data={"engines": "flux2klein", "f2_pipeline": "pipeline_v2",
+                            "f2_evaluations": "2", "f2_strength": "native",
+                            "f2_draft_chroma": "0.8"}, timeout=10)
+    assert r.status_code == 200, r.text     # bench contract: per-engine errors
+    body = r.json()
+    assert "flux2klein" not in body["jobs"]          # refused, never queued
+    assert "unavailable" in body["errors"]["flux2klein"]
+
+
+def test_bench_restoration_variant_unknown_refused_without_queuing(svc):
+    r = requests.post(f"{svc.base}/api/bench/jobs",
+                      files={"image": ("page.png", PAGE, "image/png")},
+                      data={"engines": "flux2klein", "f2_pipeline": "pipeline_v1",
+                            "f2_restoration_variant": "nope"}, timeout=10)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "flux2klein" not in body["jobs"]
+    assert "unknown restoration variant 'nope'" in body["errors"]["flux2klein"]
+
+
+def test_bench_v1_restoration_variant_runs_and_records_profile(svc):
+    r = requests.post(f"{svc.base}/api/bench/jobs",
+                      files={"image": ("page.png", PAGE, "image/png")},
+                      data={"engines": "flux2klein", "f2_pipeline": "pipeline_v1",
+                            "f2_restoration_variant": "soft_paste"}, timeout=10)
+    assert r.status_code == 200 and r.json()["errors"] == {}, r.text
+    job_id = r.json()["jobs"]["flux2klein"]
+    record = bench_settle(svc.base, job_id)
+    assert record["status"] == "done", record
+    profile = record["result"]["restoration_profile"]
+    assert profile["variant"] == "soft_paste"
+    assert profile["soft_paste"] is True

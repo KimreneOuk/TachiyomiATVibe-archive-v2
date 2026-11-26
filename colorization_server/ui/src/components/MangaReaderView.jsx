@@ -53,6 +53,7 @@ export default function MangaReaderView({ onToast, lang = 'en' }) {
         onToast(err.detail || 'Error loading manga', 'error');
       }
     } catch (err) {
+      console.error('Network error loading manga:', err);
       onToast('Network error loading manga', 'error');
     } finally {
       setLoading(false);
@@ -117,7 +118,9 @@ export default function MangaReaderView({ onToast, lang = 'en' }) {
                       const data = await resp.json();
                       if (data.folder_path) setFolderPath(data.folder_path);
                     }
-                  } catch (err) {}
+                  } catch (err) {
+                    console.error('Folder picker error:', err);
+                  }
                 }}
                 className="px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)] text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
                 title={t.browseFolder}

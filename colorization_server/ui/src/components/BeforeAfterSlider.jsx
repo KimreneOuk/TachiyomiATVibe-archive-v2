@@ -79,7 +79,7 @@ export default function BeforeAfterSlider({ beforeImage, afterImage, lang = 'en'
         </div>
         <div>
           <h3 className="font-semibold text-lg text-[var(--text-main)] mb-1">{t.emptyCanvasTitle}</h3>
-          <p className="text-xs text-[var(--text-soft)] max-w-sm">{t.emptyCanvasDesc} <strong className="text-[var(--accent)]">{t.btnStart}</strong></p>
+          <p className="text-xs text-[var(--text-soft)] max-w-sm">{t.emptyCanvasDesc}</p>
         </div>
       </div>
     );
@@ -99,14 +99,14 @@ export default function BeforeAfterSlider({ beforeImage, afterImage, lang = 'en'
       >
         <img
           src={afterImage}
-          alt="Colored"
+          alt={`${alt} - Colored`}
           className="absolute inset-0 w-full h-full object-contain pointer-events-none p-2"
         />
 
         {beforeImage && (
           <img
             src={beforeImage}
-            alt="Original B/W"
+            alt={`${alt} - Original B/W`}
             className="absolute inset-0 w-full h-full object-contain pointer-events-none p-2 transition-none"
             style={{ clipPath: `inset(0 ${100 - sliderPosition}% 0 0)` }}
           />

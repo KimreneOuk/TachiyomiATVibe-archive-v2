@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Download, Upload, ShieldCheck, Database, FileArchive, CheckCircle2, RefreshCw } from 'lucide-react';
+import { Download, Upload, Database, FileArchive, RefreshCw } from 'lucide-react';
 import { TRANSLATIONS } from '../i18n';
 
 export default function BackupView({ onToast, lang = 'en' }) {
@@ -54,6 +54,7 @@ export default function BackupView({ onToast, lang = 'en' }) {
         onToast('Error restoring backup', 'error');
       }
     } catch (err) {
+      console.error('Error restoring backup:', err);
       onToast('Network error during import', 'error');
     } finally {
       setLoading(false);

@@ -30,7 +30,15 @@ from config import (
 )
 from engines.flux2_klein import Flux2KleinEngine
 from studio import cbz_converter, image_utils, library_manager, manga_reader, steganography
-from studio.batch_session import batch_process, ensure_studio_dirs, request_cancel
+from studio.batch_session import (
+    admit_studio_run,
+    batch_process,
+    ensure_studio_dirs,
+    release_studio_run,
+    request_cancel,
+    studio_busy,
+    studio_preflight,
+)
 
 
 @asynccontextmanager
@@ -61,7 +69,8 @@ class StudioApi:
         def get_server_status():
             ok = self._client.is_healthy()
             return {"comfy_connected": ok,
-                    "comfy_address": self._client.server_address}
+                    "comfy_address": self._client.server_address,
+                    "studio_busy": studio_busy()}
 
         app.post("/api/generate")(self.generate_batch_endpoint)
         app.post("/api/cancel")(self.cancel_generation)
@@ -302,37 +311,72 @@ class StudioApi:
         panel_mode: bool = Form(False),
         panel_upscale: bool = Form(False),
         draft_refine: bool = Form(False),
-        draft_source: str = Form("mcv2official"),
+        draft_source: str = Form("mcv2enh"),
         draft_style: str = Form("neutral"),
+        pipeline: str = Form("legacy_v0"),
+        seed: str = Form(""),
+        evaluations: str = Form(""),
+        strength: str = Form(""),
+        draft_chroma: str = Form(""),
+        restoration_variant: str = Form(""),
     ):
         """Ejecuta la generación en lote transmitiendo eventos Server-Sent Events (SSE)."""
+        # Validate BEFORE anything is persisted or streamed: a rejected
+        # request must return an immediate HTTP 400 — not a 200 SSE stream
+        # carrying an error event — and must leave no uploads on disk.
+        preflight_errors = studio_preflight(
+            self._engine, pipeline=pipeline, seed=seed, steps=steps, cfg=cfg,
+            megapixels=megapixels, unet_name=unet_name or None,
+            encoder_name=encoder_name or None, draft_source=draft_source,
+            draft_style=draft_style, draft_refine=draft_refine,
+            evaluations=evaluations, strength=strength, draft_chroma=draft_chroma,
+            restoration_variant=restoration_variant)
+        if preflight_errors:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "; ".join(preflight_errors)})
+
+        # Single-flight admission: reject a second batch BEFORE anything is
+        # persisted or streamed — busy stays true until the run's generator
+        # finishes or its client disconnects (queue-resume idle signal).
+        cancel_event = admit_studio_run()
+        if cancel_event is None:
+            return JSONResponse(
+                status_code=409,
+                content={"error": "Ya hay una generación en curso: espera a que "
+                                  "termine o cancélala."})
+
         temp_input_files = []
         temp_ref_path = None
 
-        if ref_file:
-            safe_ref_name = f"ref_{image_utils.sanitize_filename(ref_file.filename or 'ref.png')}.png"
-            ref_dest = TEMP_INPUTS_DIR / safe_ref_name
-            with open(ref_dest, "wb") as tmp:
-                shutil.copyfileobj(ref_file.file, tmp)
-            temp_ref_path = str(ref_dest)
-        elif ref_path and os.path.exists(ref_path):
-            temp_ref_path = ref_path
+        try:
+            if ref_file:
+                safe_ref_name = f"ref_{image_utils.sanitize_filename(ref_file.filename or 'ref.png')}.png"
+                ref_dest = TEMP_INPUTS_DIR / safe_ref_name
+                with open(ref_dest, "wb") as tmp:
+                    shutil.copyfileobj(ref_file.file, tmp)
+                temp_ref_path = str(ref_dest)
+            elif ref_path and os.path.exists(ref_path):
+                temp_ref_path = ref_path
 
-        if not use_folder_mode and files:
-            for f in files:
-                safe_stem = image_utils.sanitize_filename(f.filename or "input.png")
-                ext = Path(f.filename or "input.png").suffix or ".png"
-                target_path = TEMP_INPUTS_DIR / f"{safe_stem}{ext}"
-                if target_path.exists():
-                    target_path = image_utils.get_versioned_path(target_path)
-                with open(target_path, "wb") as tmp:
-                    shutil.copyfileobj(f.file, tmp)
+            if not use_folder_mode and files:
+                for f in files:
+                    safe_stem = image_utils.sanitize_filename(f.filename or "input.png")
+                    ext = Path(f.filename or "input.png").suffix or ".png"
+                    target_path = TEMP_INPUTS_DIR / f"{safe_stem}{ext}"
+                    if target_path.exists():
+                        target_path = image_utils.get_versioned_path(target_path)
+                    with open(target_path, "wb") as tmp:
+                        shutil.copyfileobj(f.file, tmp)
 
-                class UploadedFileRef:
-                    def __init__(self, path, orig_name):
-                        self.name = str(path)
-                        self.orig_name = orig_name
-                temp_input_files.append(UploadedFileRef(target_path, f.filename))
+                    class UploadedFileRef:
+                        def __init__(self, path, orig_name):
+                            self.name = str(path)
+                            self.orig_name = orig_name
+                    temp_input_files.append(UploadedFileRef(target_path, f.filename))
+        except Exception:
+            release_studio_run(cancel_event)
+            raise
 
         def sse_event_stream():
             try:
@@ -359,6 +403,13 @@ class StudioApi:
                     draft_refine=draft_refine,
                     draft_source=draft_source,
                     draft_style=draft_style,
+                    pipeline=pipeline,
+                    seed=seed,
+                    evaluations=evaluations,
+                    strength=strength,
+                    draft_chroma=draft_chroma,
+                    restoration_variant=restoration_variant,
+                    cancel_event=cancel_event,
                 )
 
                 for gallery_list, status_msg, last_saved, stats_msg in gen:
@@ -367,12 +418,20 @@ class StudioApi:
                         out_p = item.get("output", "")
                         orig_p = item.get("original", "")
                         name = item.get("name", "")
+                        ref_p = item.get("reference", "") or (
+                            item.get("run", {}).get("submitted", {}).get("ref_path", "")
+                            if isinstance(item.get("run"), dict) else ""
+                        )
                         gallery_payload.append({
                             "url": f"/api/media?path={urllib.parse.quote(out_p)}" if out_p else "",
                             "name": name,
                             "full_path": out_p,
                             "original_url": f"/api/media?path={urllib.parse.quote(orig_p)}" if orig_p else "",
+                            "reference_url": f"/api/media?path={urllib.parse.quote(ref_p)}" if ref_p else "",
+                            "reference_path": ref_p,
                             "stages": item.get("stages") or [],
+                            "run": item.get("run"),            # immutable settings snapshot
+                            "artifacts": item.get("artifacts"),  # capture manifest
                         })
 
                     data = {
@@ -383,8 +442,13 @@ class StudioApi:
                     }
                     yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
             except Exception as exc:
-                err_data = {"status": f"❌ Error: {exc}", "stats": {"stage": "Error"}}
+                err_data = {"status": f"❌ Error: {exc}", "stats": {"stage": "Error"},
+                            "terminal_error": True}
                 yield f"data: {json.dumps(err_data, ensure_ascii=False)}\n\n"
+            finally:
+                # Runs on completion, error, and client-disconnect close alike:
+                # the busy fact is cleared exactly when the server is idle again.
+                release_studio_run(cancel_event)
 
         return StreamingResponse(sse_event_stream(), media_type="text/event-stream")
 

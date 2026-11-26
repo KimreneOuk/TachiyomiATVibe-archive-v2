@@ -17,6 +17,8 @@ from pathlib import Path
 
 from config import QUEUE_MAX, RETENTION_JOBS, RUNS_DIR
 from engines.registry import EngineRegistry
+from pipeline.artifacts import STAGE_FINAL
+from pipeline.run_snapshot import finalize_snapshot, make_snapshot
 
 
 class JobCancelled(Exception):
@@ -77,6 +79,15 @@ class JobStore:
             self._jobs[job_id] = record
             self._client_ids[dedupe_key] = job_id
             self._evict_locked()
+            if not isinstance(params, dict) and hasattr(params, "pipeline"):
+                # admission-time snapshot: hashes of the actual bytes + a
+                # frozen copy of the submitted settings (flux jobs only —
+                # engines without a pipeline id get no invented label)
+                record["snapshot"] = make_snapshot(
+                    run_id=job_id,
+                    pipeline=getattr(params, "pipeline", ""),
+                    submitted=record["params"], image_bytes=image_bytes,
+                    ref_bytes=ref_bytes)
         if self._registry is not None:
             self._registry.touch(engine_name)
         self._queue.put(job_id)
@@ -94,6 +105,10 @@ class JobStore:
     def _in_flight(self) -> int:
         return sum(1 for r in self._jobs.values() if r["kind"] == "job"
                    and r["status"] in ("queued", "running"))
+
+    def in_flight(self) -> int:
+        with self._jobs_lock:
+            return self._in_flight()
 
     def _evict_locked(self):
         finished = [jid for jid, r in self._jobs.items()
@@ -175,6 +190,10 @@ class JobStore:
             if status == "queued":
                 record["status"] = "cancelled"
                 record["error"] = "cancelled before start"
+                if isinstance(record.get("snapshot"), dict):
+                    record["snapshot"] = finalize_snapshot(
+                        record["snapshot"], terminal_status="cancelled",
+                        error="cancelled before start")
                 record["image_bytes"] = None
                 record["ref_bytes"] = None
                 return {"state": "cancelled"}
@@ -302,8 +321,13 @@ class JobStore:
         try:
             name = f"{engine_name}_{time.strftime('%H%M%S')}_{uuid.uuid4().hex[:4]}.png"
             (self._runs_dir / name).write_bytes(png_bytes)
+            self._register_final_artifact(meta, name, len(png_bytes), engine_name)
             meta["output_secs"] = 0.0
             meta["wall_secs"] = round(time.time() - record.get("submitted_at", t_pickup), 1)
+            if isinstance(record.get("snapshot"), dict):
+                record["snapshot"] = finalize_snapshot(
+                    record["snapshot"], meta=meta, terminal_status="done",
+                    wall_secs=meta.get("wall_secs"))
             entry = {"url": f"/runs/{name}", "model": engine_name, **meta}
             record["status"] = "done"
             record["result"] = entry
@@ -312,6 +336,21 @@ class JobStore:
         except Exception as exc:
             self._fail(record, "error", f"output write failed: {exc}")
             raise
+
+    def _register_final_artifact(self, meta: dict, filename: str, n_bytes: int,
+                                 engine_name: str) -> None:
+        """Add the delivered result to a pipeline artifact manifest (final stage).
+
+        Registration only — ack still deletes exactly the result file and
+        nothing else, so stage artifacts persist for UI history and
+        benchmark comparison (cleanup ownership is a separate decision)."""
+        manifest = meta.get("artifacts")
+        if not isinstance(manifest, dict):
+            return  # engines without a capture manifest keep meta untouched
+        manifest.setdefault("captured", []).append({
+            "stage": STAGE_FINAL, "label": engine_name, "url": f"/runs/{filename}",
+            "path": str(self._runs_dir / filename), "bytes": n_bytes,
+        })
 
     def _apply_depth_seam(self, record: dict, meta: dict, png_bytes: bytes,
                           progress) -> tuple[dict, bytes]:
@@ -344,6 +383,11 @@ class JobStore:
     def _fail(self, record: dict, status: str, error: str) -> None:
         record["status"] = status
         record["error"] = error
+        if isinstance(record.get("snapshot"), dict):
+            # failed/cancelled snapshots carry only admission facts — the
+            # run's own meta never existed, so no effective/seed is invented
+            record["snapshot"] = finalize_snapshot(
+                record["snapshot"], terminal_status=status, error=error)
         record["image_bytes"] = None
         record["ref_bytes"] = None
 

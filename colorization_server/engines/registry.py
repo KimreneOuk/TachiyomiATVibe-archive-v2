@@ -131,6 +131,8 @@ class EngineRegistry:
     def park_proxy_cache(self, finished_model: str) -> None:
         """Free a warm proxy engine's external cache once a different engine
         takes the worker — the swap half of the park/swap discipline."""
+        if self._engines.get(finished_model, {}).get("proxy"):
+            return
         for name, engine in self._engines.items():
             if name == finished_model or not engine.get("proxy"):
                 continue

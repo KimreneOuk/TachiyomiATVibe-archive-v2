@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Zap, AlertTriangle, Upload, FileImage, CheckCircle2, XCircle, RefreshCw, BarChart2, Activity } from 'lucide-react';
+import { ShieldCheck, Zap, Upload, FileImage, CheckCircle2, XCircle, RefreshCw, BarChart2, Activity } from 'lucide-react';
 import { TRANSLATIONS } from '../i18n';
 
 export default function WatermarkView({ onToast, lang = 'en' }) {
@@ -81,6 +81,7 @@ export default function WatermarkView({ onToast, lang = 'en' }) {
         }
       }
     } catch (err) {
+      console.error('Error verifying watermark:', err);
       onToast('Error verifying watermark', 'error');
     } finally {
       setLoading(false);
@@ -109,6 +110,7 @@ export default function WatermarkView({ onToast, lang = 'en' }) {
         onToast('Stress test completed', 'success');
       }
     } catch (err) {
+      console.error('Error in stress test:', err);
       onToast('Error in stress test', 'error');
     } finally {
       setLoading(false);

@@ -23,7 +23,8 @@ import cv2
 import numpy as np
 
 from config import FFDNET_ONNX, MANGALIGHT_UPSTREAM, MANGALIGHT_WEIGHTS_DIR
-from engines.mcv2_ops import area_resample, combine_with_source, cap_resolution, encode_png_bgr, ffdnet_denoise
+from engines.image_codec import encode_png_bgr
+from engines.mcv2_ops import area_resample, combine_with_source, cap_resolution, ffdnet_denoise
 
 SIZE = 512  # MangaLightHybridColorizationEngine.SIZE
 DENOISE_MODES = ("FFDNET", "NONE")

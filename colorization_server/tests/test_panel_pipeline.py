@@ -32,7 +32,8 @@ class FakePanelEngine:
 
         self._panel_detector = detect
 
-    def _generate(self, image_bytes, ref_images, p, progress):
+    def _generate(self, image_bytes, p, progress, *, init_png=None,
+                  sink=None, wf_hashes=None, run_seeds=None):
         self.generations.append(image_bytes)
         return make_png(color=(200, 40, 20), size=(160, 120))
 
@@ -46,8 +47,7 @@ def noop(*_a, **_k):
 
 def test_detect_generate_stitch():
     eng = FakePanelEngine(PANELS)
-    meta, png = run_panel_pipeline(eng, PAGE, [], False, Flux2KleinParams(),
-                                   noop, 0.0)
+    png, meta = run_panel_pipeline(eng, PAGE, None, Flux2KleinParams(), noop)
     assert meta["panel_mode"] is True and meta["panels"] == 2
     assert len(eng.generations) == 2
     page = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
@@ -61,7 +61,7 @@ def test_detect_generate_stitch():
 def test_no_panels_is_a_clear_error():
     eng = FakePanelEngine([])
     try:
-        run_panel_pipeline(eng, PAGE, [], False, Flux2KleinParams(), noop, 0.0)
+        run_panel_pipeline(eng, PAGE, None, Flux2KleinParams(), noop)
         raise AssertionError("expected NoPanelsDetected for zero panels")
     except NoPanelsDetected as exc:
         assert "no panels" in str(exc)

@@ -151,10 +151,3 @@ def combine_with_source(src_bgr: np.ndarray, colored_rgb01: np.ndarray) -> np.nd
     if mw != w or mh != h:
         out_bgr = cv2.resize(out_bgr, (w, h), interpolation=cv2.INTER_LINEAR)
     return out_bgr
-
-
-def encode_png_bgr(bgr: np.ndarray) -> bytes:
-    ok, buf = cv2.imencode(".png", bgr)
-    if not ok:
-        raise RuntimeError("png encode failed")
-    return buf.tobytes()

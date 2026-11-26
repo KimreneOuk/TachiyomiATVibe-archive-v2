@@ -35,21 +35,33 @@ COMFY_PORTABLE_DIR = REPO_DIR / "manga_coloring_tool_2" / "ComfyUI_windows_porta
 COMFY_PYTHON = COMFY_PORTABLE_DIR / "python_embeded" / "python.exe"
 COMFY_MAIN = COMFY_PORTABLE_DIR / "ComfyUI" / "main.py"
 
-# --- shared workflow -----------------------------------------------------
+# --- shared workflows -----------------------------------------------------
 WORKFLOW_FILE = PACKAGE_DIR / "workflows" / "workflow_api_img2img.json"
+REFINE_WORKFLOW_FILE = PACKAGE_DIR / "workflows" / "workflow_api_refine.json"
 
-# Workflow node ids (see workflows/workflow_api_img2img.json).
-NODE_MAIN = "76"
-NODE_REF = "81"
+# Workflow node ids, shared by both templates (see workflows/*.json).
+NODE_MAIN = "76"            # LoadImage: the page, or the MCV2 draft when refining
+NODE_REF = "81"             # LoadImage: the page, as the refine run's only reference
 NODE_PROMPT = "92:74"
 NODE_STEPS = "92:62"
+NODE_SIGMA_SPLIT = "92:87"  # SplitSigmas: a refine run keeps the schedule's 5-step tail
 NODE_CFG = "92:63"
-NODE_VAE = "92:72"
 NODE_UNET = "92:70"
 NODE_CLIP = "92:71"
-NODES_MEGAPIXELS = ("92:80", "92:85")
-POS_TAIL = "92:84:77"  # tail of the positive ReferenceLatent chain (CFGGuider)
-NEG_TAIL = "92:84:76"  # tail of the negative ReferenceLatent chain
+NODE_KV_CACHE = "92:88"
+NODE_SAMPLER = "92:64"      # SamplerCustomAdvanced (consumes SplitSigmas low sigmas)
+
+# --- native reference conditioning (opt-in; nodes injected at queue time) ---
+# Both chains mirror the original MCT2 graph: LoadImage -> scale -> VAEEncode
+# -> ReferenceLatent on each branch, chained after the template's own RLs.
+PLAIN_REF_NODES = {"image": "81", "scale": "92:85", "encode": "92:84:78",
+                   "rl_pos": "92:84:77", "rl_neg": "92:84:76"}
+REFINE_REF_NODES = {"image": "82", "scale": "92:89", "encode": "92:89:78",
+                    "rl_pos": "92:89:77", "rl_neg": "92:89:76"}
+
+# --- pipeline_v2 (experimental; availability gated on baseline approval) ---
+NODE_MANUAL_SIGMAS = "92:90"  # ManualSigmas: only in the v2 refine template variant
+V2_REFINE_WORKFLOW_FILE = PACKAGE_DIR / "workflows" / "workflow_api_refine_v2.json"
 
 # --- FLUX.2 Klein checkpoints (ComfyUI model dirs) -----------------------
 F2_ENGINES = {
@@ -61,11 +73,9 @@ F2_ENCODERS = {
     "bf16": "qwen_3_4b.safetensors",
 }
 
-# MCT2's byte-exact prompt defaults: no-ref tiers share one prompt, ref
-# presets switch the prompt only ('Style Transfer' fast, lowercase otherwise).
+# MCT2's no-ref prompt, byte-exact. Reference art steers colour through the
+# generated palette prompt (engines/cover_palette.py), not through this text.
 PROMPT_DEFAULT = "colour, high-quality, high-definition, high-resolution, accuracy, consistency"
-PROMPT_REF_FAST = "Style Transfer"
-PROMPT_REF = "style transfer"
 
 # Desktop-owned tier maps: the phone names a tier, the desktop expands it.
 # MCT2 presets (fast=1 step @1.0MP, balanced=2 @1.0, quality=3 @2.0) and

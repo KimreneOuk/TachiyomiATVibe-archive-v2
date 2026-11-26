@@ -1,0 +1,207 @@
+{
+  "76": {
+    "inputs": {
+      "image": "page.png"
+    },
+    "class_type": "LoadImage"
+  },
+  "138": {
+    "inputs": {
+      "upscale_method": "lanczos",
+      "megapixels": 1.0,
+      "resolution_steps": 16,
+      "image": [
+        "76",
+        0
+      ]
+    },
+    "class_type": "ImageScaleToTotalPixels"
+  },
+  "142": {
+    "inputs": {
+      "image": [
+        "138",
+        0
+      ]
+    },
+    "class_type": "GetImageSize"
+  },
+  "101": {
+    "inputs": {
+      "unet_name": "flux3-image-klein-base-nvfp4-bdb.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader"
+  },
+  "102": {
+    "inputs": {
+      "clip_name": "qwen3_vl_4b_instruct_nvfp4.safetensors",
+      "type": "flux3",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader"
+  },
+  "103": {
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    },
+    "class_type": "VAELoader"
+  },
+  "104": {
+    "inputs": {
+      "text": "Image A is the original black-and-white manga page and is the authoritative source for the drawing, line art, anatomy, panel layout, expressions, background details, text placement, and object identity.\n\nImage B is a rough automated colorization draft. Its colors are unreliable and may contain incorrect hues, unnatural skin colors, color bleeding, and wrong patches such as purple, blue, or green spots on skin or body parts. Use Image B only as a secondary guide for rough region separation, object grouping, and identifying which areas may belong to hair, skin, clothing, accessories, or background.\n\nCreate a professionally hand-colored manga page by preserving the original line art and composition from Image A while reinterpreting the colors intelligently. Do not treat the colors in Image B as correct. Instead, use them only as loose spatial hints.\n\nAnalyze the semantic continuity of each object and body part. Areas that belong to the same skin region should share a consistent natural skin tone even if they are interrupted by ropes, bracelets, straps, clothing edges, accessories, shadows, or overlapping line art. Remove unnatural purple, blue, green, or blotchy patches on skin. Distinguish clearly between exposed skin and accessories or nearby objects.\n\nMaintain consistent character palettes across the entire page. Hair should have a coherent base color with controlled highlights. Skin should look natural and softly shaded. Clothing should remain color-consistent from panel to panel. Backgrounds should be harmonized with the scene and lighting.\n\nAdd clean anime-style cel shading, soft ambient shadows, coherent directional lighting, and subtle highlights. Preserve the original manga feel with crisp black ink, readable speech bubbles, and clean panel borders. The final result should look like a professionally colored manga page, not a flat automated recolor or a painterly reinterpretation.",
+      "clip": [
+        "102",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode"
+  },
+  "105": {
+    "inputs": {
+      "text": "",
+      "clip": [
+        "102",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode"
+  },
+  "136": {
+    "inputs": {
+      "positive": [
+        "104",
+        0
+      ],
+      "negative": [
+        "105",
+        0
+      ],
+      "vae": [
+        "103",
+        0
+      ],
+      "resolution": "resize",
+      "resolution.megapixels": 0.88,
+      "images.image0": [
+        "138",
+        0
+      ]
+    },
+    "class_type": "ReferenceMultiLatent"
+  },
+  "139": {
+    "inputs": {
+      "width": [
+        "142",
+        0
+      ],
+      "height": [
+        "142",
+        1
+      ],
+      "batch_size": 1
+    },
+    "class_type": "EmptyFlux2LatentImage"
+  },
+  "137": {
+    "inputs": {
+      "samples": [
+        "139",
+        0
+      ],
+      "amount": 1
+    },
+    "class_type": "RepeatLatentBatch"
+  },
+  "201": {
+    "inputs": {
+      "model": [
+        "101",
+        0
+      ],
+      "pdd_name": "Flux-3-Klein-turbo-pdd-4_8-steps-comfy.safetensors",
+      "steps": "8",
+      "lora_strength": 1.0
+    },
+    "class_type": "Flux3PDDLoader"
+  },
+  "202": {
+    "inputs": {
+      "cfg": 1.0,
+      "model": [
+        "201",
+        0
+      ],
+      "positive": [
+        "136",
+        0
+      ],
+      "negative": [
+        "136",
+        1
+      ]
+    },
+    "class_type": "CFGGuider"
+  },
+  "203": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect"
+  },
+  "204": {
+    "inputs": {
+      "noise_seed": 42
+    },
+    "class_type": "RandomNoise"
+  },
+  "205": {
+    "inputs": {
+      "noise": [
+        "204",
+        0
+      ],
+      "guider": [
+        "202",
+        0
+      ],
+      "sampler": [
+        "203",
+        0
+      ],
+      "sigmas": [
+        "201",
+        1
+      ],
+      "latent_image": [
+        "137",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced"
+  },
+  "108": {
+    "inputs": {
+      "samples": [
+        "205",
+        0
+      ],
+      "vae": [
+        "103",
+        0
+      ]
+    },
+    "class_type": "VAEDecode"
+  },
+  "9": {
+    "inputs": {
+      "filename_prefix": "Flux3-PDD",
+      "images": [
+        "108",
+        0
+      ]
+    },
+    "class_type": "SaveImage"
+  }
+}

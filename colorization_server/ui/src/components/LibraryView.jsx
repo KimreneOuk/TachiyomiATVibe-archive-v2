@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { History, Star, Archive, RefreshCw, Layers, HardDrive, FileImage, Search, Filter } from 'lucide-react';
+import { History, Star, Archive, RefreshCw, HardDrive, FileImage, Search } from 'lucide-react';
 import { TRANSLATIONS } from '../i18n';
 
 export default function LibraryView({ onToast, lang = 'en' }) {
@@ -24,6 +24,7 @@ export default function LibraryView({ onToast, lang = 'en' }) {
         setLibraryGallery(data.library_gallery || []);
       }
     } catch (err) {
+      console.error('Error loading library:', err);
       onToast('Error loading library', 'error');
     } finally {
       setLoading(false);
@@ -55,6 +56,7 @@ export default function LibraryView({ onToast, lang = 'en' }) {
         fetchLibrary();
       }
     } catch (err) {
+      console.error('Error toggling favorite:', err);
       onToast('Error toggling favorite', 'error');
     }
   };
@@ -82,6 +84,7 @@ export default function LibraryView({ onToast, lang = 'en' }) {
         onToast(err.detail || 'Error exporting CBZ', 'error');
       }
     } catch (err) {
+      console.error('Network error exporting CBZ:', err);
       onToast('Network error exporting CBZ', 'error');
     }
   };

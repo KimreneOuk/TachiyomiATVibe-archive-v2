@@ -1,5 +1,5 @@
 """Synthetic e2e for the phone API: unified service subprocess with mock
-engines (CS_MOCK_ENGINES) — NO models, NO inference, NO ComfyUI.
+engines (CS_MOCK_ENGINES) â€” NO models, NO inference, NO ComfyUI.
 
 Covers: unauthenticated capabilities (auth/transport/fixed_port/warm incl.
 per-engine warm), dual prefixes, submit + client_job_id/content dedupe,
@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 import requests
 from PIL import Image
+from config import PROMPT_DEFAULT
 
 HERE = Path(__file__).resolve().parents[1]
 VENV_PY = HERE / ".venv" / "Scripts" / "python.exe"
@@ -46,13 +47,14 @@ class Service:
         self.log_path = TMP / f"svc_{port}.log"
         self.mock_log = TMP / f"mock_{port}.jsonl"
         env = {**os.environ,
+               "PYTHONDONTWRITEBYTECODE": "1",
                "CS_MOCK_ENGINES": "1", "CS_MOCK_LOG": str(self.mock_log),
                "CS_MOCK_DELAY": mock_delay,
                "LAN_BIND": "127.0.0.1", "LAN_PORT": str(port),
                "LAN_MAX_PAGE_BYTES": "3000", "LAN_QUEUE_MAX": "2",
                "LAN_RUNS_DIR": str(RUNS)}
         self.proc = subprocess.Popen(
-            [PY, str(HERE / "run.py"), "--no-comfy"], env=env,
+            [PY, "-B", str(HERE / "run.py"), "--no-comfy"], env=env,
             stdout=open(self.log_path, "wb"), stderr=subprocess.STDOUT)
         self.base = f"http://127.0.0.1:{port}"
         for _ in range(120):
@@ -131,18 +133,46 @@ def test_shared_mounts_not_shadowed_by_frontend(svc):
     # _mount_shared (health, unload, /runs) 404 behind it
     h = requests.get(f"{svc.base}/api/health", timeout=5)
     assert h.status_code == 200
-    assert "engines" in h.json() and "queue_depth" in h.json()
+    body = h.json()
+    assert "engines" in body and "queue_depth" in body
+    assert isinstance(body.get("busy"), bool) and body["busy"] is False
+
+
+def test_health_reports_busy_while_job_running(slow_svc):
+    page = make_png(color=(77, 88, 99))
+    r = requests.post(f"{slow_svc.base}/lan/v1/jobs", data={"style": "neutral"},
+                      files={"image": ("p.png", page)}, timeout=10)
+    assert r.status_code == 202, r.text
+    jid = r.json()["job_id"]
+    saw_running_zero_queue = False
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        h = requests.get(f"{slow_svc.base}/api/health", timeout=5).json()
+        j = requests.get(f"{slow_svc.base}/lan/v1/jobs/{jid}", timeout=5).json()
+        if j["status"] == "running" and h["queue_depth"] == 0:
+            assert h["busy"] is True, h
+            saw_running_zero_queue = True
+            break
+        if j["status"] in ("done", "failed", "cancelled"):
+            break
+        time.sleep(0.05)
+    assert saw_running_zero_queue, "expected running job with queue_depth==0 and busy==True"
+    settle(slow_svc.base, "/lan/v1", jid)
+    h_after = requests.get(f"{slow_svc.base}/api/health", timeout=5).json()
+    assert h_after["busy"] is False and h_after["queue_depth"] == 0
 
 
 def test_engines_schema(svc):
     c = requests.get(f"{svc.base}/lan/v1/capabilities", timeout=5).json()
     engines = {e["id"]: e for e in c["engines"]}
-    assert set(engines) == {"mcv2enh", "flux2klein"}
+    assert set(engines) == {"mcv2enh", "flux2klein", "flux3pdd"}
     assert c["default_tier"] == "balanced"
     assert engines["flux2klein"]["features"]["refs"] is True
     assert engines["flux2klein"]["features"]["panel_mode"] is True
     assert engines["mcv2enh"]["features"]["refs"] is False
-    assert all(e["tiers"] == ["fast", "balanced", "quality"] for e in engines.values())
+    presets = ["fast", "balanced", "quality"]
+    assert {name: e["tiers"] for name, e in engines.items()} == {
+        "mcv2enh": presets, "flux2klein": presets, "flux3pdd": []}
     assert engines["flux2klein"]["warm"] is True and engines["mcv2enh"]["warm"] is True
 
 
@@ -248,7 +278,7 @@ def test_dedupe_verifies_content_and_options(svc):
     settle(svc.base, "/lan/v1", jid_new)
     r = requests.post(f"{svc.base}/lan/v1/jobs", data={"style": "shonen", "client_job_id": "own-1"},
                       files={"image": ("p.png", PAGE)}, timeout=10)
-    # after the key was churned by different content, a fresh job is created —
+    # after the key was churned by different content, a fresh job is created â€”
     # mismatched reuse must never return the OLD result
     assert r.status_code == 202 and r.json()["job_id"] not in (jid_a, jid_new)
     settle(svc.base, "/lan/v1", r.json()["job_id"])
@@ -269,7 +299,7 @@ def test_flux2klein_tier_params_refs_prompts(svc):
     assert rec["engine"] == "flux2klein" and rec["refs"] == 2
     assert p["engine"] == "nvfp4" and p["encoder"] == "fp4"
     assert p["steps"] == 1 and p["megapixels"] == 1.0
-    assert p["prompt"] == "Style Transfer", "fast + refs => MCT2 ref_fast prompt"
+    assert p["prompt"] == PROMPT_DEFAULT, "refs steer colour only, no Style Transfer prompt swap"
 
     r = requests.post(f"{svc.base}/lan/v1/jobs",
                       data={"engine": "flux2klein", "tier": "quality"},
@@ -277,7 +307,7 @@ def test_flux2klein_tier_params_refs_prompts(svc):
                       timeout=10)
     settle(svc.base, "/lan/v1", r.json()["job_id"])
     p = svc.records()[-1]["params"]
-    assert p["prompt"] == "style transfer", "lowercase for balanced/quality tiers"
+    assert p["prompt"] == PROMPT_DEFAULT
     assert p["steps"] == 3 and p["megapixels"] == 2.0
 
     r = requests.post(f"{svc.base}/lan/v1/jobs",
@@ -286,7 +316,7 @@ def test_flux2klein_tier_params_refs_prompts(svc):
     settle(svc.base, "/lan/v1", r.json()["job_id"])
     p = svc.records()[-1]["params"]
     assert p["chapter_id"] == "chX"
-    assert p["prompt"] == "style transfer", "chapter chain => MCT2 auto_ref prompt"
+    assert p["prompt"] == PROMPT_DEFAULT, "chapter chain retains default prompt"
 
 
 def test_engine_tier_params_validation(svc):
@@ -366,9 +396,10 @@ def test_fixed_port_occupied_is_fatal():
     blocker.bind(("127.0.0.1", 8813))
     blocker.listen(1)
     try:
-        env = {**os.environ, "LAN_BIND": "127.0.0.1", "LAN_PORT": "8813",
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+               "LAN_BIND": "127.0.0.1", "LAN_PORT": "8813",
                "CS_MOCK_ENGINES": "1", "LAN_RUNS_DIR": str(RUNS)}
-        p = subprocess.Popen([PY, str(HERE / "run.py")], env=env,
+        p = subprocess.Popen([PY, "-B", str(HERE / "run.py")], env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         out, _ = p.communicate(timeout=60)
         assert p.returncode == 2 and b"fixed port" in out.lower(), (p.returncode, out[-300:])
@@ -378,7 +409,7 @@ def test_fixed_port_occupied_is_fatal():
 
 def test_private_ip_helper():
     check = subprocess.run(
-        [PY, "-c",
+        [PY, "-B", "-c",
          f"import sys; sys.path.insert(0, r'{HERE}'); import run; "
          "print(run._is_private_ip('192.168.100.7'), run._is_private_ip('8.8.8.8'), "
          "run._is_private_ip('172.16.4.4'), run._is_private_ip('172.32.1.1'), "
@@ -386,3 +417,139 @@ def test_private_ip_helper():
         capture_output=True, text=True, timeout=120, cwd=str(HERE))
     assert check.stdout.strip() == "True False True False True False", \
         check.stdout + check.stderr
+
+
+def test_phone_catalog_advertises_v2_params_without_defaults(svc):
+    caps = requests.get(f"{svc.base}/api/lan/v1/capabilities", timeout=5).json()
+    flux = next(e for e in caps["engines"] if e["id"] == "flux2klein")
+    by_key = {p["key"]: p for p in flux["params"]}
+    assert {"f2_evaluations", "f2_strength", "f2_draft_chroma"} <= set(by_key)
+    for key in ("f2_evaluations", "f2_strength", "f2_draft_chroma"):
+        assert by_key[key]["default"] == ""   # no v2 defaults advertised
+
+
+def test_phone_gated_v2_submission_rejected_400(svc):
+    r = requests.post(f"{svc.base}/api/lan/v1/jobs",
+                      data={"engine": "flux2klein", "tier": "balanced",
+                            "p_f2_pipeline": "pipeline_v2",
+                            "p_f2_evaluations": "2", "p_f2_strength": "native",
+                            "p_f2_draft_chroma": "0.8"},
+                      files={"image": ("p.png", PAGE)}, timeout=10)
+    assert r.status_code == 400, r.text
+    assert "unavailable" in r.json()["detail"]
+
+
+def test_phone_v2_fields_without_v2_pipeline_rejected_400(svc):
+    r = requests.post(f"{svc.base}/api/lan/v1/jobs",
+                      data={"engine": "flux2klein", "tier": "balanced",
+                            "p_f2_evaluations": "2"},
+                      files={"image": ("p.png", PAGE)}, timeout=10)
+    assert r.status_code == 400, r.text
+    assert "require pipeline 'pipeline_v2'" in r.json()["detail"]
+
+
+def test_phone_catalog_advertises_restoration_variant(svc):
+    caps = requests.get(f"{svc.base}/api/lan/v1/capabilities", timeout=5).json()
+    flux = next(e for e in caps["engines"] if e["id"] == "flux2klein")
+    keys = {p["key"] for p in flux["params"]}
+    assert "f2_restoration_variant" in keys
+    # the authoritative variant list is served on the pipeline entry, not
+    # duplicated into the engine param
+    v1 = next(p for p in caps["pipelines"] if p["id"] == "pipeline_v1")
+    assert v1["restoration_variants"]["default"] == "raw_flux"
+    assert {v["key"] for v in v1["restoration_variants"]["variants"]} == \
+        {"shipped", "filter_native", "filter_off", "undilated_mask",
+         "soft_paste", "flux_l", "no_paper_fade", "flux_l_undilated_nofade",
+         "raw_flux"}
+
+
+def test_phone_restoration_variant_unknown_rejected_400(svc):
+    r = requests.post(f"{svc.base}/api/lan/v1/jobs",
+                      data={"engine": "flux2klein", "tier": "fast",
+                            "p_f2_pipeline": "pipeline_v1",
+                            "p_f2_restoration_variant": "nope"},
+                      files={"image": ("p.png", PAGE)}, timeout=10)
+    assert r.status_code == 400, r.text
+    assert "unknown restoration variant 'nope'" in r.json()["detail"]
+
+
+def test_phone_restoration_variant_outside_v1_rejected_400(svc):
+    r = requests.post(f"{svc.base}/api/lan/v1/jobs",
+                      data={"engine": "flux2klein", "tier": "fast",
+                            "p_f2_restoration_variant": "shipped"},
+                      files={"image": ("p.png", PAGE)}, timeout=10)
+    assert r.status_code == 400, r.text
+    assert "restoration_variant requires pipeline 'pipeline_v1'" in r.json()["detail"]
+
+
+def test_phone_v1_job_applies_selected_variant_and_records_profile(svc):
+    r = requests.post(f"{svc.base}/api/lan/v1/jobs",
+                      data={"engine": "flux2klein", "tier": "fast",
+                            "p_f2_pipeline": "pipeline_v1",
+                            "p_f2_restoration_variant": "flux_l"},
+                      files={"image": ("p.png", PAGE)}, timeout=10)
+    assert r.status_code == 202, r.text
+    rec = settle(svc.base, "/api/lan/v1", r.json()["job_id"])
+    assert rec["status"] == "done", rec
+    profile = rec["run"]["restoration_profile"]
+    assert profile["variant"] == "flux_l"
+    assert profile["l_channel"] is False
+
+
+def test_flux3pdd_phone_jobs_without_and_with_reference(svc):
+    for refs in ([], [("refs", ("ref.png", PAGE_B))]):
+        response = requests.post(
+            f"{svc.base}/lan/v1/jobs",
+            data={"engine": "flux3pdd", "tier": "fast", "p_f3_steps": "4"},
+            files=[("image", ("p.png", PAGE))] + refs, timeout=10,
+        )
+        assert response.status_code == 202, response.text
+        settle(svc.base, "/lan/v1", response.json()["job_id"])
+        record = svc.records()[-1]
+        assert record["engine"] == "flux3pdd"
+        assert record["refs"] == len(refs)
+        assert record["params"]["megapixels"] == 0.7
+        assert record["params"]["steps"] == "4"
+
+
+def test_flux3pdd_steps_are_validated_and_belong_to_flux3_only(svc):
+    def post(data):
+        return requests.post(f"{svc.base}/lan/v1/jobs", data=data,
+                             files={"image": ("p.png", PAGE)}, timeout=10)
+
+    r = post({"engine": "flux3pdd", "tier": "quality", "p_f3_steps": "2"})
+    assert r.status_code == 202, r.text
+    settle(svc.base, "/lan/v1", r.json()["job_id"])
+    assert svc.records()[-1]["params"] == {"megapixels": 0.7, "prompt": "", "steps": "2"}, \
+        "a preset tier no longer sets FLUX.3's output size"
+    r = post({"engine": "flux3pdd", "tier": "balanced"})
+    settle(svc.base, "/lan/v1", r.json()["job_id"])
+    assert svc.records()[-1]["params"]["steps"] is None, "no choice keeps the workflow's step count"
+    assert post({"engine": "flux3pdd", "p_f3_steps": "6"}).status_code == 400
+    assert post({"engine": "flux3pdd", "p_f3_steps": "3"}).status_code == 400
+    for other_engine in ("flux2klein", "mcv2enh"):
+        assert post({"engine": other_engine, "p_f3_steps": "4"}).status_code == 400, \
+            "the step count is a FLUX.3 setting"
+
+
+def test_flux3pdd_megapixels_come_from_one_setting_not_the_presets(svc):
+    def post(data):
+        return requests.post(f"{svc.base}/lan/v1/jobs", data=data,
+                             files={"image": ("p.png", PAGE)}, timeout=10)
+
+    r = post({"engine": "flux3pdd", "tier": "quality", "p_f3_megapixels": "1.25"})
+    assert r.status_code == 202, r.text
+    settle(svc.base, "/lan/v1", r.json()["job_id"])
+    assert svc.records()[-1]["params"]["megapixels"] == 1.25
+    for outside in ("2.0", "0.1", "bad"):
+        assert post({"engine": "flux3pdd", "p_f3_megapixels": outside}).status_code == 400, outside
+    for other_engine in ("flux2klein", "mcv2enh"):
+        assert post({"engine": other_engine, "p_f3_megapixels": "1.0"}).status_code == 400, \
+            "the megapixel setting belongs to FLUX.3"
+
+
+def test_flux3pdd_size_is_published_as_a_range(svc):
+    c = requests.get(f"{svc.base}/lan/v1/capabilities", timeout=5).json()
+    engine = next(e for e in c["engines"] if e["id"] == "flux3pdd")
+    size = next(p for p in engine["params"] if p["key"] == "f3_megapixels")
+    assert (size["type"], size["min"], size["max"], size["step"]) == ("range", 0.25, 1.5, 0.05)

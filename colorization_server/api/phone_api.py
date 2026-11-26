@@ -15,7 +15,9 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from config import DEFAULT_TIER, FLUX_TIERS, MCV2ENH_TIERS, MAX_PAGE_BYTES, SERVICE_PORT
 from engines.depth_shader import parse_depth_params
+from engines.flux3_pdd import MEGAPIXELS_DEFAULT, MEGAPIXELS_MAX, MEGAPIXELS_MIN, MEGAPIXELS_STEP, PDD_STEPS
 from engines.registry import EngineRegistry
+from pipeline.artifacts import pipelines_catalog
 from api.jobs import JobStore, QueueFull
 
 API_VERSION = "1"
@@ -49,10 +51,40 @@ ENGINES_CATALOG = {
              "default": "2", "options": ["1", "2", "3", "4"]},
             {"key": "f2_megapixels", "label": "Megapixels", "type": "options",
              "default": "1.0", "options": ["0.5", "1.0", "1.5", "2.0"]},
+            {"key": "f2_seed", "label": "Seed (empty = random)", "type": "text", "default": ""},
+            {"key": "f2_pipeline", "label": "Pipeline", "type": "options",
+             "default": "legacy_v0", "options": ["legacy_v0", "pipeline_v1", "pipeline_v2", "pipeline_v3"]},
+            {"key": "f2_capture_raw", "label": "Capture raw stages", "type": "options",
+             "default": "true", "options": ["true", "false"]},
+            {"key": "f2_evaluations", "label": "V2 evaluations (pipeline_v2 only)",
+             "type": "options", "default": "", "options": ["1", "2", "3", "4"]},
+            {"key": "f2_strength", "label": "V2 strength: native | native_grid:N | sigma:x",
+             "type": "text", "default": ""},
+            {"key": "f2_draft_chroma", "label": "V2 draft chroma 0.0-1.0",
+             "type": "text", "default": ""},
+            {"key": "f2_restoration_variant", "label": "V1 restoration variant (pipeline_v1 only)",
+             "type": "text", "default": ""},
         ],
         "features": {"refs": True, "chapter": True, "panel_mode": True, "upscale": True},
         "tier_map": FLUX_TIERS,
     },
+}
+
+
+ENGINES_CATALOG["flux3pdd"] = {
+    "label": "FLUX.3 Klein PDD (desktop GPU)",
+    # No Fast/Balanced/Quality presets: the output size is a plain setting.
+    "tiers": [],
+    "params": [
+        {"key": "f3_prompt", "label": "Prompt", "type": "text", "default": ""},
+        {"key": "f3_megapixels", "label": "Megapixels", "type": "range",
+         "default": str(MEGAPIXELS_DEFAULT), "min": MEGAPIXELS_MIN,
+         "max": MEGAPIXELS_MAX, "step": MEGAPIXELS_STEP},
+        {"key": "f3_steps", "label": "Steps", "type": "options",
+         "default": PDD_STEPS[0], "options": list(PDD_STEPS)},
+    ],
+    "features": {"refs": True, "chapter": False, "panel_mode": False, "upscale": False},
+    "tier_map": {},
 }
 
 
@@ -99,6 +131,7 @@ class PhoneApi:
             "api_version": API_VERSION,
             "engine": "mcv2enh",
             "engines": engines,
+            "pipelines": pipelines_catalog(),  # additive; old clients ignore
             "default_tier": DEFAULT_TIER,
             "preset": {"quality": "draft", "infer_size": 576, "whole_page": True},
             "preset_short": "576 draft whole page",
@@ -187,7 +220,7 @@ class PhoneApi:
             raise HTTPException(status_code=400, detail="max 3 reference images")
 
         fields = self._engine_fields(catalog, engine, tier, style, depth_bool,
-                                     chapter_id, panel_flag, upscale_flag, p_params, ref_bytes)
+                                     chapter_id, panel_flag, upscale_flag, p_params)
         if catalog is None:  # legacy prototype contract always meant mcv2enh
             engine = "mcv2enh"
         params, errors = self._parsers[engine](fields)
@@ -207,16 +240,13 @@ class PhoneApi:
                             else 202)
 
     def _engine_fields(self, catalog, engine, tier, style, depth_bool, chapter_id,
-                       panel_flag, upscale_flag, p_params, ref_bytes) -> dict:
-        """Desktop-owned expansion: tier map + engine fixed fields + p_ params.
-
-        MCT2's ref presets switch only the prompt (steps/MP stay tier-owned)
-        and keep it on for auto_ref chains; casing follows MCT2 per tier."""
+                       panel_flag, upscale_flag, p_params) -> dict:
+        """Desktop-owned expansion: tier map + engine fixed fields + p_ params."""
         if catalog is None:  # legacy prototype contract
             return {"model": "mcv2enh", "enh_style": style, "enh_quality": "draft",
                     "enable_depth_shading": "true" if depth_bool else "false"}
         fields = {"model": engine}
-        fields.update(catalog["tier_map"][tier])
+        fields.update(catalog["tier_map"].get(tier, {}))
         fields.update(p_params)
         if engine == "mcv2enh":
             fields["enh_style"] = style
@@ -230,10 +260,6 @@ class PhoneApi:
                 fields["f2_panel_mode"] = "true"
             if upscale_flag:
                 fields["f2_panel_upscale"] = "true"
-            ref_mode = bool(ref_bytes) or bool(chapter_id)
-            if ref_mode and "f2_prompt" not in p_params:
-                from config import PROMPT_REF, PROMPT_REF_FAST
-                fields["f2_prompt"] = PROMPT_REF_FAST if tier == "fast" else PROMPT_REF
         return fields
 
     # ---- status / result / ack / cancel ----
@@ -253,6 +279,13 @@ class PhoneApi:
                         "progress": {"stage": prog.get("label", status),
                                      "frac": round(float(frac), 3)} if prog else None,
                         "queued_ahead": max(0, self._store.queue_depth() - 1)}
+                snap = record.get("snapshot") or {}
+                run_block = {k: snap[k] for k in
+                             ("id", "pipeline", "seed", "panel_seeds", "wall_secs",
+                              "terminal_status", "error", "restoration_profile")
+                             if k in snap}
+                if run_block:
+                    body["run"] = run_block  # additive; old clients ignore
                 if status == "failed":
                     body["error"] = record.get("error", "job failed")[:200]
                 return body

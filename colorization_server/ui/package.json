@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
+    "test": "node --test test/studio_regression.test.mjs test/v2_sampling.test.mjs test/cast_hint_state.test.mjs test/cast_catalog.test.mjs test/cast_overlay.test.mjs test/cast_intake.test.mjs test/cast_editor_controller.test.mjs test/restoration_variant.test.mjs test/app_studio_contract.test.mjs test/config_tabs.test.mjs test/queue_runner.test.mjs test/dock_layout.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

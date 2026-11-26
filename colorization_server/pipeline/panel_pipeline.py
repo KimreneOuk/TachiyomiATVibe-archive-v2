@@ -1,13 +1,10 @@
 """FLUX.2 Klein panel pipeline: detect -> geometry -> per-panel generation ->
 feathered stitch (-> optional Real-ESRGAN upscale).
-
-One job; each panel is one ComfyUI generation, so progress() between panels
-(and every poll inside one) is a cancellation boundary. Boxes come from the
-int8 ONNX detector; bleed margin + IoU merge keep overflow art inside crops
-and give every pixel exactly one owning panel.
 """
 import cv2
 import numpy as np
+
+from engines.image_codec import decode_bgr, encode_png_bgr
 
 BLEED_FRACTION = 0.06   # manga art intentionally breaks panel borders
 BLEED_CLAMP_PX = 48     # never swallow a neighbouring panel across the gutter
@@ -20,10 +17,21 @@ class NoPanelsDetected(ValueError):
     """Panel mode was requested but the detector found no panels on the page."""
 
 
-def run_panel_pipeline(engine, image_bytes, ref_images, chained, p, progress, t0) -> tuple[dict, bytes]:
+def run_panel_pipeline(engine, image_bytes, draft_png, p, progress, *,
+                       sink=None, wf_hashes=None, run_seeds=None,
+                       restore_fn=None) -> tuple[bytes, dict]:
+    """Returns the stitched page and its panel meta; the engine adds the rest.
+    Draft crops are starting latents in refine mode with B&W crops as reference.
+    ``sink``/``wf_hashes``/``run_seeds`` thread the engine's per-run capture
+    state through each panel generation (pass-through only — panel code owns
+    none of it). Optional ``restore_fn`` is forwarded only when non-None to
+    preserve compatibility with duck-typed test engines."""
     if engine._panel_detector is None:
         raise RuntimeError("panel mode unavailable: no panel detector wired into the FLUX.2 service")
-    page = _decode(image_bytes)
+    page = decode_bgr(image_bytes)
+    draft = None if draft_png is None else decode_bgr(draft_png)
+    if draft is not None and draft.shape[:2] != page.shape[:2]:
+        raise RuntimeError("draft refine: the draft is not the page's size")
     progress(0, 1, "detecting panels")
     detected = engine._panel_detector(image_bytes)
     boxes = [(int(b["x"]), int(b["y"]), int(b["width"]), int(b["height"]))
@@ -35,40 +43,36 @@ def run_panel_pipeline(engine, image_bytes, ref_images, chained, p, progress, t0
     colored = page.copy()
     for i, (x, y, w, h) in enumerate(boxes):
         progress(i, total, f"panel {i + 1}/{total}")
-        crop = page[y:y + h, x:x + w]
-        ok, buf = cv2.imencode(".png", crop)
-        if not ok:
-            raise RuntimeError(f"panel {i + 1}/{total} crop encode failed")
+        init = None if draft is None else encode_png_bgr(draft[y:y + h, x:x + w])
         # The generation runs at megapixels (supersampled vs the native crop);
         # paste maps it back onto the page, optional upscale adds density.
-        panel_png = engine._generate(buf.tobytes(), ref_images, p,
-                                     lambda d, t, label, _i=i, _n=total: progress(_i, _n, label))
-        panel_img = _decode(panel_png)
+        gen_kwargs = {
+            "init_png": init,
+            "sink": sink,
+            "wf_hashes": wf_hashes,
+            "run_seeds": run_seeds,
+        }
+        if restore_fn is not None:
+            gen_kwargs["restore_fn"] = restore_fn
+        panel_png = engine._generate(
+            encode_png_bgr(page[y:y + h, x:x + w]), p,
+            lambda d, t, label, _i=i, _n=total: progress(_i, _n, label),
+            **gen_kwargs,
+        )
+        panel_img = decode_bgr(panel_png)
         if panel_img.shape[:2] != (h, w):
             panel_img = cv2.resize(panel_img, (w, h), interpolation=cv2.INTER_AREA)
         _feather_paste(colored, panel_img, x, y, w, h)
         progress(i + 1, total, f"panel {i + 1}/{total} done")
-    ok, stitched = cv2.imencode(".png", colored)
-    if not ok:
-        raise RuntimeError("stitched page encode failed")
-    png_bytes = stitched.tobytes()
-    meta = engine._meta(p, len(ref_images), chained, t0)
-    meta["panel_mode"] = True
-    meta["panels"] = total
+    png_bytes = encode_png_bgr(colored)
+    meta = {"panel_mode": True, "panels": total}
     if p.panel_upscale:
         if engine._panel_upscaler is None:
             raise RuntimeError("panel upscale unavailable: no upscaler wired into the FLUX.2 service")
         progress(total, total, "upscaling")
         png_bytes, _, _, _ = engine._panel_upscaler(png_bytes, "auto")
         meta["upscaled"] = True
-    return meta, png_bytes
-
-
-def _decode(image_bytes: bytes) -> np.ndarray:
-    image = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        raise ValueError("page image could not be decoded")
-    return image
+    return png_bytes, meta
 
 
 def _bleed_expand(boxes, page_w: int, page_h: int) -> list[tuple[int, int, int, int]]:
