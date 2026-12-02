@@ -1,5 +1,515 @@
 [
   {
+    "id": "53566782",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V24",
+    "num_images": 0,
+    "status": "cancelado",
+    "timestamp": "2026-12-01T22:58:06.582283",
+    "date_display": "2026-12-01 22:58"
+  },
+  {
+    "id": "53b4293b",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V22",
+    "num_images": 0,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:58:06.561492",
+    "date_display": "2026-12-01 22:58"
+  },
+  {
+    "id": "4a7503ed",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V21",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:58:06.548964",
+    "date_display": "2026-12-01 22:58"
+  },
+  {
+    "id": "8618ff05",
+    "session_name": "studio_cast_workspace_check",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\studio_cast_workspace_check",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:13:07.694506",
+    "date_display": "2026-12-01 22:13"
+  },
+  {
+    "id": "9f000b44",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V20",
+    "num_images": 0,
+    "status": "cancelado",
+    "timestamp": "2026-12-01T22:11:40.043857",
+    "date_display": "2026-12-01 22:11"
+  },
+  {
+    "id": "5852efa5",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V18",
+    "num_images": 0,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:11:40.024822",
+    "date_display": "2026-12-01 22:11"
+  },
+  {
+    "id": "ac1a40a1",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V17",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:11:40.013151",
+    "date_display": "2026-12-01 22:11"
+  },
+  {
+    "id": "75aad0ab",
+    "session_name": "studio_cast_text_pilot",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\studio_cast_text_pilot_V3",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:07:56.124664",
+    "date_display": "2026-12-01 22:07"
+  },
+  {
+    "id": "8340d53a",
+    "session_name": "studio_cast_text_pilot",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\studio_cast_text_pilot_V2",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:07:17.196657",
+    "date_display": "2026-12-01 22:07"
+  },
+  {
+    "id": "7ac6ca38",
+    "session_name": "studio_cast_text_pilot",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\studio_cast_text_pilot",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:06:50.696910",
+    "date_display": "2026-12-01 22:06"
+  },
+  {
+    "id": "4f097c43",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V16",
+    "num_images": 0,
+    "status": "cancelado",
+    "timestamp": "2026-12-01T22:05:38.423939",
+    "date_display": "2026-12-01 22:05"
+  },
+  {
+    "id": "f211b7d8",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V14",
+    "num_images": 0,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:05:38.403908",
+    "date_display": "2026-12-01 22:05"
+  },
+  {
+    "id": "97edf8a5",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V13",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T22:05:38.391114",
+    "date_display": "2026-12-01 22:05"
+  },
+  {
+    "id": "da9483dc",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V18",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T21:06:03.227711",
+    "date_display": "2026-12-01 21:06"
+  },
+  {
+    "id": "1554988c",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V17",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:46:49.224875",
+    "date_display": "2026-12-01 20:46"
+  },
+  {
+    "id": "08d6ff1d",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V16",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:46:20.830453",
+    "date_display": "2026-12-01 20:46"
+  },
+  {
+    "id": "7e7086fb",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V15",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:45:55.020034",
+    "date_display": "2026-12-01 20:45"
+  },
+  {
+    "id": "4f92fa8f",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V14",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:44:50.597914",
+    "date_display": "2026-12-01 20:44"
+  },
+  {
+    "id": "772e3234",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V13",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:44:28.156533",
+    "date_display": "2026-12-01 20:44"
+  },
+  {
+    "id": "8701ed50",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V12",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:43:14.648766",
+    "date_display": "2026-12-01 20:43"
+  },
+  {
+    "id": "5c432dc5",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V11",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:42:41.282817",
+    "date_display": "2026-12-01 20:42"
+  },
+  {
+    "id": "c866fd03",
+    "session_name": "studio_preview_smoke",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\studio_preview_smoke",
+    "num_images": 2,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:40:43.485336",
+    "date_display": "2026-12-01 20:40"
+  },
+  {
+    "id": "6feb6ecb",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V10",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:29:24.101404",
+    "date_display": "2026-12-01 20:29"
+  },
+  {
+    "id": "e953911d",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V9",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:29:02.781270",
+    "date_display": "2026-12-01 20:29"
+  },
+  {
+    "id": "4f5d30b9",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V8",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:28:42.247321",
+    "date_display": "2026-12-01 20:28"
+  },
+  {
+    "id": "a9953794",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V7",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:26:56.471962",
+    "date_display": "2026-12-01 20:26"
+  },
+  {
+    "id": "8e104bc7",
+    "session_name": "studio_queue_smoke",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\studio_queue_smoke_V2",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:25:38.846856",
+    "date_display": "2026-12-01 20:25"
+  },
+  {
+    "id": "0abf47a9",
+    "session_name": "studio_queue_smoke",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\studio_queue_smoke",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:25:20.277844",
+    "date_display": "2026-12-01 20:25"
+  },
+  {
+    "id": "5f683de0",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V6",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:24:10.983981",
+    "date_display": "2026-12-01 20:24"
+  },
+  {
+    "id": "edbfc2d2",
+    "session_name": "port_swap_check",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\port_swap_check",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:20:27.347837",
+    "date_display": "2026-12-01 20:20"
+  },
+  {
+    "id": "ddcd0272",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V12",
+    "num_images": 0,
+    "status": "cancelado",
+    "timestamp": "2026-12-01T20:14:07.879673",
+    "date_display": "2026-12-01 20:14"
+  },
+  {
+    "id": "6dd5c3c0",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V10",
+    "num_images": 0,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:14:07.860110",
+    "date_display": "2026-12-01 20:14"
+  },
+  {
+    "id": "52adf74d",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V9",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:14:07.846578",
+    "date_display": "2026-12-01 20:14"
+  },
+  {
+    "id": "a266c9ef",
+    "session_name": "handoff_reverse_check",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\handoff_reverse_check",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:11:45.824822",
+    "date_display": "2026-12-01 20:11"
+  },
+  {
+    "id": "1c0f38a4",
+    "session_name": "handoff_check_f3b",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\handoff_check_f3b",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:04:53.417239",
+    "date_display": "2026-12-01 20:04"
+  },
+  {
+    "id": "185156f2",
+    "session_name": "handoff_check_f3a",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\handoff_check_f3a",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:04:47.011276",
+    "date_display": "2026-12-01 20:04"
+  },
+  {
+    "id": "f3406e3c",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V5",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T20:00:53.448677",
+    "date_display": "2026-12-01 20:00"
+  },
+  {
+    "id": "621302d4",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V4",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T19:59:10.167277",
+    "date_display": "2026-12-01 19:59"
+  },
+  {
+    "id": "d52e3692",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V3",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T19:33:37.219666",
+    "date_display": "2026-12-01 19:33"
+  },
+  {
+    "id": "06c53e12",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01_V2",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T19:31:12.570035",
+    "date_display": "2026-12-01 19:31"
+  },
+  {
+    "id": "89c3ad5d",
+    "session_name": "manga_chapter_01",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\manga_chapter_01",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T19:31:07.254333",
+    "date_display": "2026-12-01 19:31"
+  },
+  {
+    "id": "b6c35f0f",
+    "session_name": "studio_redesign_check",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\studio_redesign_check",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T19:18:20.155405",
+    "date_display": "2026-12-01 19:18"
+  },
+  {
+    "id": "66e41dd2",
+    "session_name": "flux3_poll_smoke",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\flux3_poll_smoke",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T18:26:00.486335",
+    "date_display": "2026-12-01 18:26"
+  },
+  {
+    "id": "394b8ef1",
+    "session_name": "flux3_smoke",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\flux3_smoke_V2",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T18:13:17.621421",
+    "date_display": "2026-12-01 18:13"
+  },
+  {
+    "id": "3faec9e8",
+    "session_name": "flux3_smoke",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\flux3_smoke",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T18:11:54.564665",
+    "date_display": "2026-12-01 18:11"
+  },
+  {
+    "id": "0de3f7f9",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V8",
+    "num_images": 0,
+    "status": "cancelado",
+    "timestamp": "2026-12-01T18:06:38.721716",
+    "date_display": "2026-12-01 18:06"
+  },
+  {
+    "id": "74d6f692",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V6",
+    "num_images": 0,
+    "status": "completado",
+    "timestamp": "2026-12-01T18:06:38.550647",
+    "date_display": "2026-12-01 18:06"
+  },
+  {
+    "id": "aa53a4de",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V5",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T18:06:38.530335",
+    "date_display": "2026-12-01 18:06"
+  },
+  {
+    "id": "10d26303",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V4",
+    "num_images": 0,
+    "status": "cancelado",
+    "timestamp": "2026-12-01T18:05:36.413391",
+    "date_display": "2026-12-01 18:05"
+  },
+  {
+    "id": "e66de038",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s_V2",
+    "num_images": 0,
+    "status": "completado",
+    "timestamp": "2026-12-01T18:05:36.388980",
+    "date_display": "2026-12-01 18:05"
+  },
+  {
+    "id": "1bae8b84",
+    "session_name": "s",
+    "input_source": "archivos_sueltos",
+    "output_folder": "C:\\Users\\ADMIN\\.traycer\\worktrees\\kimreneouk__tachiyomiatvibe\\traycer-witty-newt-bb28200d1d31\\colorization_server\\studio_data\\Colored Manga\\2026\\12_Diciembre\\1\\s",
+    "num_images": 1,
+    "status": "completado",
+    "timestamp": "2026-12-01T18:05:36.376470",
+    "date_display": "2026-12-01 18:05"
+  },
+  {
     "id": "505b9bf5",
     "session_name": "manga_chapter_01_Balanced_Colorization",
     "input_source": "archivos_sueltos",
