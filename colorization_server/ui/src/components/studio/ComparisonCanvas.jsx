@@ -1,6 +1,6 @@
-import { computeStaleDetection, diffRunConfigs } from './stale_detector';
-import { galleryItemsMatch } from './gallery_merge';
+import { computeStaleDetection } from './stale_detector';
 import { MeasuredStageDurations, UnavailableStages } from './StageMetrics';
+import CastConnections from './CastConnections';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   MoveHorizontal, Download, Maximize2, Minimize2, RotateCcw, Copy, Check,
@@ -11,12 +11,12 @@ import {
 export default function ComparisonCanvas({
   beforeImage,
   afterImage,
+  autoCast = null,
   comparisonMode,
   setComparisonMode,
   stages = [],
   selectedGalleryItem,
-  compareItem,
-  onClearCompare,
+  onCompareRuns,
   onReapplyConfig,
   onRebuildPage,
   onPinSeed,
@@ -121,7 +121,7 @@ export default function ComparisonCanvas({
 
   // Keep layer keys valid when selection changes
   useEffect(() => {
-    if (availableLayers.length > 0) {
+    if (afterImage && availableLayers.length > 0) {
       if (!availableLayers.some((l) => l.key === leftLayerKey)) {
         setLeftLayerKey(availableLayers[0].key);
       }
@@ -130,27 +130,44 @@ export default function ComparisonCanvas({
         setRightLayerKey(hasFinal ? 'final' : availableLayers[availableLayers.length - 1].key);
       }
     }
-  }, [availableLayers, leftLayerKey, rightLayerKey]);
+  }, [afterImage, availableLayers, leftLayerKey, rightLayerKey]);
 
   const leftLayerObj = availableLayers.find((l) => l.key === leftLayerKey) || availableLayers[0];
   const rightLayerObj = availableLayers.find((l) => l.key === rightLayerKey) || availableLayers[availableLayers.length - 1];
 
   const leftUrl = leftLayerObj?.url || beforeImage;
-  const rightUrl = rightLayerObj?.url || afterImage;
+  const rightUrl = afterImage ? (rightLayerObj?.url || afterImage) : null;
 
   // Stale detection: compare current requested settings against submitted settings snapshot
   const runSnapshot = selectedGalleryItem?.run;
 
-  // Cross-result comparison: two retained outputs side by side with a
-  // settings diff, independent of the per-item layer pickers.
-  const isCrossCompare = Boolean(
-    compareItem && selectedGalleryItem && !galleryItemsMatch(compareItem, selectedGalleryItem)
-  );
-  const configDiffs = isCrossCompare
-    ? diffRunConfigs(selectedGalleryItem?.configSnapshot, compareItem?.configSnapshot)
-    : [];
   const submitted = runSnapshot?.submitted;
   const effective = runSnapshot?.effective;
+  const isFlux3Run = submitted?.engine === 'flux3pdd' || runSnapshot?.pipeline === 'flux3pdd';
+
+  const summaryPillText = React.useMemo(() => {
+    if (submitted) {
+      if (isFlux3Run) {
+        const f3Steps = submitted.f3_steps ?? submitted.steps ?? '8';
+        const f3Mp = Number(submitted.megapixels ?? 0.7).toFixed(2);
+        return `FLUX.3 · ${f3Steps} Steps · ${f3Mp} MP`;
+      }
+      const quant = String(submitted.quantization || submitted.engine || 'nvfp4').toUpperCase();
+      const f2Steps = submitted.draft_refine ? '5' : (submitted.steps ?? '2');
+      const f2Mp = Number(submitted.megapixels ?? 1.0).toFixed(1);
+      return `FLUX.2 (${quant}) · ${f2Steps}s · ${f2Mp} MP`;
+    }
+    if (!sidebarSettings) return null;
+    if (sidebarSettings.selectedEngine === 'flux3pdd') {
+      const f3Steps = sidebarSettings.f3Steps ?? '8';
+      const f3Mp = Number(sidebarSettings.f3Megapixels ?? 0.7).toFixed(2);
+      return `FLUX.3 · ${f3Steps} Steps · ${f3Mp} MP`;
+    }
+    const quant = String(sidebarSettings.quantization || sidebarSettings.selectedEngine || 'nvfp4').toUpperCase();
+    const f2Steps = sidebarSettings.draftRefine ? '5' : (sidebarSettings.steps ?? '2');
+    const f2Mp = Number(sidebarSettings.megapixels ?? 1.0).toFixed(1);
+    return `FLUX.2 (${quant}) · ${f2Steps}s · ${f2Mp} MP`;
+  }, [submitted, isFlux3Run, sidebarSettings]);
 
   const staleDetection = React.useMemo(() => {
     return computeStaleDetection({ selectedGalleryItem, sidebarSettings });
@@ -235,10 +252,10 @@ export default function ComparisonCanvas({
   return (
     <div className="flex-1 flex flex-col w-full h-full p-4 overflow-hidden select-none">
       {/* Top Toolbar */}
-      <div className="flex items-center justify-between pb-2.5 shrink-0">
+      <div className="flex items-center justify-between pb-2.5 shrink-0 gap-2">
         <div className="flex items-center gap-3 min-w-0">
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
               <h2 className="font-bold text-base text-[var(--text-main)] truncate max-w-sm">
                 {currentFilename || (afterImage ? 'Colorized Page' : (beforeImage ? 'Selected Input Page' : t?.visualizerTitle || 'Colorization Visualizer'))}
               </h2>
@@ -251,6 +268,15 @@ export default function ComparisonCanvas({
                   {t?.badgeInputPreview || 'Input Preview (Uncolored)'}
                 </span>
               ) : null}
+
+              {summaryPillText && (
+                <span
+                  data-testid="canvas-model-summary"
+                  className="px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 text-[10px] font-mono font-bold border border-indigo-500/25"
+                >
+                  {summaryPillText}
+                </span>
+              )}
 
               {/* Stale Warning Badge */}
               {staleDetection.isStale && (
@@ -288,20 +314,28 @@ export default function ComparisonCanvas({
               )}
             </div>
 
-            <p className="text-[11px] text-[var(--text-dim)] font-medium">
+            <p className="text-[11px] text-[var(--text-dim)] font-medium truncate">
               {staleDetection.isStale
                 ? `Settings changed since run (${staleDetection.reasons.slice(0, 2).join('; ')}). Click 'Rebuild Page' to re-run this page.`
                 : (afterImage
                     ? (t?.visualizerDesc || 'Compare any two pipeline stages or intermediate outputs')
                     : (beforeImage
-                        ? (t?.inputReadyDesc || 'Ready to run with settings from right panel')
+                        ? (sidebarSettings?.backendLabel
+                            ? `Ready to run on ${sidebarSettings.backendLabel} with settings from Studio Controls`
+                            : (t?.inputReadyDesc || 'Ready to run with settings from right panel'))
                         : (t?.emptyCanvasDesc || 'Select or upload pages in the left asset drawer to begin')))}
             </p>
           </div>
         </div>
 
         {/* View & Compare Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
+          {selectedGalleryItem && (
+            <button type="button" onClick={onCompareRuns}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-main)]">
+              <Columns2 size={14} /> Compare runs
+            </button>
+          )}
           {staleDetection.isStale && onRebuildPage && (
             <button
               onClick={() => onRebuildPage(selectedGalleryItem)}
@@ -473,58 +507,7 @@ export default function ComparisonCanvas({
 
       {/* Main Canvas Viewport */}
       <div className="flex-1 flex flex-col min-h-0 relative">
-        {isCrossCompare ? (
-          /* Cross-result comparison: retained output A vs retained output B */
-          <div className="w-full flex-1 rounded-3xl border border-[var(--accent)]/40 bg-black/40 flex flex-col overflow-hidden shadow-inner min-h-0">
-            <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-[var(--border)] shrink-0 flex-wrap">
-              <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-main)] min-w-0">
-                <Columns2 size={14} className="text-[var(--accent)] shrink-0" />
-                <span className="text-[var(--text-dim)]">Comparing</span>
-                <span className="text-[var(--accent)] truncate max-w-[180px]">{selectedGalleryItem?.name || 'A'}</span>
-                <span className="text-[var(--text-dim)]">vs</span>
-                <span className="text-emerald-500 truncate max-w-[180px]">{compareItem?.name || 'B'}</span>
-                {configDiffs.length === 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 text-[9px] font-bold">
-                    identical settings
-                  </span>
-                )}
-              </div>
-              <button
-                onClick={onClearCompare}
-                className="px-2 py-1 rounded-lg border border-[var(--border)] text-[10px] font-bold text-[var(--text-soft)] hover:text-[var(--text-main)] transition-all cursor-pointer shrink-0"
-              >
-                Clear comparison
-              </button>
-            </div>
-            {configDiffs.length > 0 && (
-              <div className="px-3 py-1.5 flex flex-wrap gap-1.5 border-b border-[var(--border)] bg-amber-500/5 max-h-20 overflow-y-auto shrink-0">
-                {configDiffs.map((d) => (
-                  <span
-                    key={d.field}
-                    className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 text-[9px] font-mono"
-                    title={`${d.a} vs ${d.b}`}
-                  >
-                    {d.label}: {d.a} → {d.b}
-                  </span>
-                ))}
-              </div>
-            )}
-            <div className="flex-1 grid grid-cols-2 gap-2 p-2 min-h-0">
-              <div className="relative flex items-center justify-center min-h-0 rounded-xl overflow-hidden border border-[var(--accent)]/40">
-                <img src={selectedGalleryItem?.url} alt={selectedGalleryItem?.name} className="max-w-full max-h-full object-contain" />
-                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-mono">
-                  {selectedGalleryItem?.name || 'A'}
-                </span>
-              </div>
-              <div className="relative flex items-center justify-center min-h-0 rounded-xl overflow-hidden border border-emerald-500/40">
-                <img src={compareItem?.url} alt={compareItem?.name} className="max-w-full max-h-full object-contain" />
-                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-mono">
-                  {compareItem?.name || 'B'}
-                </span>
-              </div>
-            </div>
-          </div>
-        ) : !leftUrl && !rightUrl ? (
+        {!leftUrl && !rightUrl ? (
           /* Empty state */
           <div className="w-full flex-1 rounded-3xl flex flex-col items-center justify-center border-2 border-dashed border-[var(--border)] text-[var(--text-dim)] bg-[var(--bg-card)] p-8 text-center space-y-3">
             <div className="w-16 h-16 rounded-2xl bg-[var(--bg-input)] flex items-center justify-center text-[var(--accent)] border border-[var(--border)] shadow-inner">
@@ -542,16 +525,31 @@ export default function ComparisonCanvas({
         ) : leftUrl && !rightUrl ? (
           /* Instant uncolored input view */
           <div className="w-full flex-1 rounded-3xl border border-[var(--border)] bg-black/40 flex items-center justify-center p-4 relative overflow-hidden shadow-inner">
-            <img
-              src={leftUrl}
-              alt="Input preview"
-              className="max-w-full max-h-full object-contain rounded-xl shadow-2xl transition-transform duration-200"
-              style={{ transform: `scale(${zoomLevel})` }}
-            />
-            <div className="absolute top-4 left-4 bg-black/75 text-white text-xs font-mono px-3.5 py-1.5 rounded-full backdrop-blur-md font-bold border border-white/10 shadow-md flex items-center gap-1.5">
+            <div className="absolute inset-4 transition-transform duration-200" style={{ transform: `scale(${zoomLevel})` }}>
+              <img src={leftUrl} alt="Input preview" className="h-full w-full object-contain" />
+              {autoCast?.analysis && <CastConnections analysis={autoCast.analysis} />}
+            </div>
+            <div className="absolute z-20 top-4 left-4 bg-black/75 text-white text-xs font-mono px-3.5 py-1.5 rounded-full backdrop-blur-md font-bold border border-white/10 shadow-md flex items-center gap-1.5">
               <Eye size={13} className="text-blue-400" />
               <span>{leftLayerObj?.label || 'Original Input Linework'}</span>
             </div>
+            {(autoCast?.pending || autoCast?.error || autoCast?.analysis) && (
+              <div role="status" className="absolute z-20 bottom-4 left-4 right-4 w-fit max-w-[calc(100%-2rem)] rounded-xl bg-black/85 px-3 py-2 text-xs text-white">
+                {autoCast.pending && 'MAGIv2 is analyzing this page…'}
+                {autoCast.error && <><span>{autoCast.error}</span>{' '}<button type="button" onClick={autoCast.refresh} className="underline">Retry detection</button></>}
+                {autoCast.analysis && (
+                  <>
+                    {autoCast.analysis.detections.length > 0 ? (
+                      <>
+                        <span>{autoCast.analysis.detections.length} character boxes</span>
+                        <span className="ml-2">Matching colors show likely appearances of the same character</span>
+                      </>
+                    ) : 'No characters detected'}
+                    {autoCast.analysis.speaker_links?.length > 0 && <span className="ml-2">Dashed arrows point to likely speakers</span>}
+                  </>
+                )}
+              </div>
+            )}
           </div>
         ) : comparisonMode === 'flip' ? (
           /* Flip mode (Space toggles) */
@@ -696,11 +694,23 @@ export default function ComparisonCanvas({
               </button>
             </div>
 
-            {/* Pipeline & Execution Status */}
+            {/* Engine & Execution Status */}
             <div className="space-y-1.5 font-mono text-[11px] bg-[var(--bg-card)] p-2.5 rounded-xl border border-[var(--border)]">
               <div className="flex justify-between">
+                <span className="text-[var(--text-dim)]">Engine:</span>
+                <span className="font-bold text-[var(--accent)]">
+                  {isFlux3Run ? 'FLUX.3 Klein Base (Turbo PDD)' : 'FLUX.2 Klein'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-dim)]">Quantization:</span>
+                <span className="font-bold text-[var(--text-main)]">
+                  {String(submitted?.quantization || (isFlux3Run ? 'nvfp4' : submitted?.engine || 'nvfp4')).toUpperCase()}
+                </span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-[var(--text-dim)]">Pipeline:</span>
-                <span className="font-bold text-[var(--accent)]">{runSnapshot?.pipeline || selectedGalleryItem?.artifacts?.pipeline || 'legacy_v0'}</span>
+                <span className="font-bold text-[var(--text-main)]">{runSnapshot?.pipeline || selectedGalleryItem?.artifacts?.pipeline || 'legacy_v0'}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[var(--text-dim)]">Run ID:</span>
@@ -730,39 +740,66 @@ export default function ComparisonCanvas({
               )}
             </div>
 
-            {/* Submitted vs Effective Clamped Settings */}
+            {/* Submitted vs Effective Settings (Model-Specific) */}
             <div className="space-y-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-dim)]">
-                Authoritative Settings (Submitted vs Effective)
+                {isFlux3Run ? 'FLUX.3 PDD Settings' : 'Authoritative Settings (Submitted vs Effective)'}
               </span>
-              <div className="space-y-1.5 font-mono text-[11px] bg-[var(--bg-card)] p-2.5 rounded-xl border border-[var(--border)]">
-                <div className="flex justify-between">
-                  <span className="text-[var(--text-dim)]">Steps:</span>
-                  <span className="text-[var(--text-main)]">
-                    Req: <strong>{submitted?.steps ?? '—'}</strong> → Eff: <strong className="text-blue-400">{effective?.steps ?? (submitted?.draft_refine ? '5 (fixed)' : submitted?.steps ?? '—')}</strong>
-                  </span>
+              {isFlux3Run ? (
+                <div className="space-y-1.5 font-mono text-[11px] bg-[var(--bg-card)] p-2.5 rounded-xl border border-[var(--border)]">
+                  <div className="flex justify-between">
+                    <span className="text-[var(--text-dim)]">PDD Steps:</span>
+                    <span className="font-bold text-[var(--text-main)]">{submitted?.f3_steps ?? submitted?.steps ?? '8'} Steps</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--text-dim)]">Resolution:</span>
+                    <span className="font-bold text-[var(--text-main)]">
+                      {submitted?.megapixels !== undefined && submitted?.megapixels !== null
+                        ? `${Number(submitted.megapixels).toFixed(2)} MP`
+                        : '0.70 MP'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--text-dim)]">Reference Mode:</span>
+                    <span className="font-bold text-[var(--text-main)]">
+                      {submitted?.ref_path
+                        ? submitted.ref_path.split(/[\\/]/).pop()
+                        : (submitted?.use_ref
+                            ? (submitted?.auto_ref ? 'Auto-chain' : 'Enabled')
+                            : 'Off (1-image)')}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-[var(--text-dim)]">Resolution:</span>
-                  <span className="text-[var(--text-main)]">
-                    Req: <strong>{submitted?.megapixels ? `${submitted.megapixels} MP` : '—'}</strong> → Eff: <strong className="text-blue-400">{effective?.megapixels ? `${effective.megapixels} MP` : (submitted?.draft_refine ? '≤0.8 MP' : submitted?.megapixels ? `${submitted.megapixels} MP` : '—')}</strong>
-                  </span>
+              ) : (
+                <div className="space-y-1.5 font-mono text-[11px] bg-[var(--bg-card)] p-2.5 rounded-xl border border-[var(--border)]">
+                  <div className="flex justify-between">
+                    <span className="text-[var(--text-dim)]">Steps:</span>
+                    <span className="text-[var(--text-main)]">
+                      Req: <strong>{submitted?.steps ?? '—'}</strong> → Eff: <strong className="text-blue-400">{effective?.steps ?? (submitted?.draft_refine ? '5 (fixed)' : submitted?.steps ?? '—')}</strong>
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--text-dim)]">Resolution:</span>
+                    <span className="text-[var(--text-main)]">
+                      Req: <strong>{submitted?.megapixels ? `${submitted.megapixels} MP` : '—'}</strong> → Eff: <strong className="text-blue-400">{effective?.megapixels ? `${effective.megapixels} MP` : (submitted?.draft_refine ? '≤0.8 MP' : submitted?.megapixels ? `${submitted.megapixels} MP` : '—')}</strong>
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--text-dim)]">Guidance (CFG):</span>
+                    <span className="font-bold text-[var(--text-main)]">{effective?.cfg ?? submitted?.cfg ?? '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--text-dim)]">Draft Refine:</span>
+                    <span className="font-bold text-[var(--accent)]">
+                      {submitted?.draft_refine ? `${submitted.draft_source || 'mcv2enh'} (${submitted.draft_style || 'neutral'})` : 'Disabled'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--text-dim)]">Panel Mode:</span>
+                    <span className="font-bold text-[var(--text-main)]">{submitted?.panel_mode ? `Active ${submitted?.panel_upscale ? '(+RealESRGAN)' : ''}` : 'Off'}</span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-[var(--text-dim)]">Guidance (CFG):</span>
-                  <span className="font-bold text-[var(--text-main)]">{effective?.cfg ?? submitted?.cfg ?? '—'}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[var(--text-dim)]">Draft Refine:</span>
-                  <span className="font-bold text-[var(--accent)]">
-                    {submitted?.draft_refine ? `${submitted.draft_source || 'mcv2enh'} (${submitted.draft_style || 'neutral'})` : 'Disabled'}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[var(--text-dim)]">Panel Mode:</span>
-                  <span className="font-bold text-[var(--text-main)]">{submitted?.panel_mode ? `Active ${submitted?.panel_upscale ? '(+RealESRGAN)' : ''}` : 'Off'}</span>
-                </div>
-              </div>
+              )}
             </div>
 
             {/* Measured Stage Times (Zero Mock) */}

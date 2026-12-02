@@ -21,15 +21,11 @@ export default function AssetDrawer({
   refFile,
   refPath,
   refPreviewUrl,
-  handleRefFileChange,
-  handleClearRef,
+  onOpenReferenceWorkspace,
+  pageNavigation,
+  castPrompt = false,
   useRefEnabled,
-  setUseRefEnabled,
   autoRef,
-  setAutoRef,
-  nativeReference = false,
-  setNativeReference = () => {},
-  panelMode = false,
   sessionName,
   setSessionName,
   isOpen,
@@ -38,6 +34,10 @@ export default function AssetDrawer({
 }) {
   const [activeTab, setActiveTab] = useState('pages');
   const [filePreviews, setFilePreviews] = useState([]);
+
+  useEffect(() => {
+    if (pageNavigation) setActiveTab('pages');
+  }, [pageNavigation]);
 
   useEffect(() => {
     if (inputMode !== 'files' || !inputFiles || inputFiles.length === 0) {
@@ -355,98 +355,22 @@ export default function AssetDrawer({
             </div>
           </>
         ) : (
-          /* Reference Palette View */
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 text-xs font-bold text-[var(--text-main)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={useRefEnabled}
-                  onChange={(e) => setUseRefEnabled(e.target.checked)}
-                  className="accent-[var(--accent)]"
-                />
-                <span>{t?.enablePaletteRef || 'Enable Palette Guidance'}</span>
-              </label>
+            <div>
+              <h3 className="text-xs font-semibold">Reference guidance</h3>
+              <p className="text-xs text-[var(--text-soft)]">{castPrompt ? 'Cast colors in prompt' : useRefEnabled ? autoRef ? 'Image reference · auto-chain on' : 'Image reference enabled' : 'Image reference off'}</p>
             </div>
-
-            <p className="text-[11px] text-[var(--text-dim)] leading-snug">
-              {t?.refPaletteHint || 'Palette references steer color style and tone without altering the line art.'}
-            </p>
-
-            <div className="space-y-2">
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => handleRefFileChange(e.target.files?.[0] || null)}
-                className="w-full text-xs text-[var(--text-soft)] file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[var(--accent)] file:text-white hover:file:bg-[var(--accent-hover)] file:cursor-pointer"
-              />
-
-              {(refPreviewUrl || refPath) ? (
-                <div className="relative rounded-2xl overflow-hidden border border-[var(--border)] h-44 bg-black/20 group">
-                  <img
-                    src={refPreviewUrl || `/api/media?path=${encodeURIComponent(refPath)}`}
-                    alt="Palette Reference"
-                    className="w-full h-full object-contain"
-                  />
-                  <button
-                    onClick={handleClearRef}
-                    className="absolute top-2 right-2 p-1.5 rounded-full bg-black/75 text-white hover:bg-rose-600 transition-colors cursor-pointer"
-                    title={t?.removeRef || 'Remove Reference'}
-                  >
-                    <X size={14} />
-                  </button>
-                  <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/70 text-white text-[10px] font-mono">
-                    {refFile ? refFile.name : (refPath ? refPath.split(/[\\/]/).pop() : 'Active Ref')}
-                  </div>
-                </div>
-              ) : (
-                <div className="h-32 rounded-2xl border-2 border-dashed border-[var(--border)] flex flex-col items-center justify-center p-4 text-center text-[var(--text-dim)]">
-                  <Palette size={24} className="mb-1 text-[var(--text-dim)]" />
-                  <span className="text-xs font-semibold">{t?.noRefLoaded || 'No Palette Reference'}</span>
-                  <span className="text-[10px] text-[var(--text-dim)]">{t?.dropRefPrompt || 'Upload a colored cover or palette sample'}</span>
-                </div>
-              )}
-            </div>
-
-            <div className="pt-2 border-t border-[var(--border)] space-y-1.5">
-              <label className="flex items-center gap-2 text-xs text-[var(--text-soft)] cursor-pointer font-semibold">
-                <input
-                  type="checkbox"
-                  checked={autoRef}
-                  onChange={(e) => setAutoRef(e.target.checked)}
-                  className="accent-[var(--accent)]"
-                />
-                <span>{t?.autoRef || 'Auto-chain pages in batch'}</span>
-              </label>
-              <p className="text-[10px] text-[var(--text-dim)] leading-snug">
-                {t?.autoRefNote || 'Uses each completed page as the reference for the subsequent page to maintain color harmony.'}
-              </p>
-            </div>
-
-            <div className="pt-2 border-t border-[var(--border)] space-y-1.5">
-              <label className="flex items-center gap-2 text-xs text-[var(--text-soft)] cursor-pointer font-semibold">
-                <input
-                  type="checkbox"
-                  checked={nativeReference}
-                  onChange={(e) => setNativeReference(e.target.checked)}
-                  className="accent-[var(--accent)]"
-                />
-                <span>{t?.nativeReference || 'Native reference conditioning (experimental)'}</span>
-              </label>
-              <p className="text-[10px] text-[var(--text-dim)] leading-snug">
-                {t?.nativeReferenceNote || 'Explicit reference also conditions FLUX as latents, not only as palette. Opt-in; unproven until a real run. Not model-tested.'}
-              </p>
-              {nativeReference && panelMode && (
-                <p className="text-[10px] text-rose-500 leading-snug">
-                  {t?.nativeRefPanelConflict || 'Unavailable with panel (grid) mode — queueing is refused while panel mode is on.'}
-                </p>
-              )}
-              {nativeReference && (!refFile && !refPath) && (
-                <p className="text-[10px] text-amber-500 leading-snug">
-                  {t?.nativeRefMissingRef || 'Needs an explicit reference image — auto-chain alone does not qualify.'}
-                </p>
-              )}
-            </div>
+            {(refPreviewUrl || refPath) && (
+              <figure className="overflow-hidden rounded-xl border border-[var(--border)]">
+                <img src={refPreviewUrl || '/api/media?' + new URLSearchParams({ path: refPath })} alt="Selected color source"
+                  className="h-40 w-full bg-black/20 object-contain" />
+                <figcaption className="px-2 py-1 text-xs">{refFile?.name || refPath.split(/[\\/]/).pop()}</figcaption>
+              </figure>
+            )}
+            <button type="button" onClick={onOpenReferenceWorkspace}
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-input)] px-3 py-2 text-left text-xs font-semibold">
+              Configure references
+            </button>
           </div>
         )}
       </div>

@@ -6,6 +6,30 @@ import { describeGenerateRejection } from '../src/components/studio/generate_rej
 import { resolveRebuildFile, resolvePredecessorReference } from '../src/components/studio/rebuild_resolver.js';
 import { mergeGalleryEvents, galleryItemsMatch } from '../src/components/studio/gallery_merge.js';
 import { computeStaleDetection, diffRunConfigs } from '../src/components/studio/stale_detector.js';
+import { STOCK_PROMPTS } from '../src/components/studio/config_tabs.js';
+import { describeRun, mergeRunVersions, readRunVersions, sameRunSource, writeRunVersions } from '../src/components/studio/run_versions.js';
+
+test('run versions preserve rebuilds and keep captured settings when saved history is loaded', () => {
+  const first = { name: 'page.png', url: '/api/media?path=first', run: { id: 'first', created_at: 1 } };
+  const rebuild = { name: 'page.png', url: '/api/media?path=rebuild', run: { id: 'rebuild', created_at: 2 } };
+  const historyOnly = { name: 'page.png', url: first.url, savedAt: '1970-01-01T00:00:01Z' };
+  const versions = mergeRunVersions([first], [rebuild, historyOnly]);
+  assert.deepEqual(versions.map(({ run }) => run.id), ['rebuild', 'first']);
+
+  let saved;
+  const storage = { setItem: (_, value) => { saved = value; }, getItem: () => saved };
+  writeRunVersions(storage, versions);
+  assert.deepEqual(readRunVersions(storage), versions);
+});
+
+test('run comparison uses captured page identity and actual seed', () => {
+  const original = { name: 'page.png', original_url: '/page1', run: { input_sha256: 'a', seed: 43,
+    submitted: { engine: 'flux3pdd', steps: 2, megapixels: 0.7, seed: null } } };
+  assert.equal(sameRunSource(original, { original_url: '/page2', run: { input_sha256: 'a' } }), true);
+  assert.equal(sameRunSource(original, { original_url: '/page1', run: { input_sha256: 'b' } }), false);
+  assert.equal(sameRunSource(original, { name: 'page.png' }), false);
+  assert.match(describeRun(original), /2 steps.*0.70 MP.*seed 43/);
+});
 
 // --- Test Utilities & Polyfills ---
 function mockReadableStream(chunks) {
@@ -1247,4 +1271,150 @@ test('Stale Detection: engine/encoder changes are flagged via server params keys
   assert.equal(result.isStale, true);
   assert.ok(result.reasons.some((r) => r.includes('FLUX engine changed: nvfp4 → fp8')));
   assert.equal(result.reasons.some((r) => r.includes('encoder')), false);
+});
+
+// ============================================================================
+// FLUX.3 Stale Detection & Provenance Diffs
+// ============================================================================
+test('Stale Detection: FLUX.3 run compares f3Steps, f3Megapixels, quantization and ignores FLUX.2-only fields', () => {
+  const flux3Run = {
+    run: {
+      id: 'f3-run-1',
+      pipeline: 'flux3pdd',
+      input_sha256: 'hash-page',
+      refs_sha256: [],
+      submitted: {
+        pipeline: 'flux3pdd',
+        engine: 'flux3pdd',
+        quantization: 'nvfp4',
+        f3_steps: '8',
+        megapixels: 0.7,
+        prompt: STOCK_PROMPTS.flux3_no_ref,
+        prompt_is_default: true,
+        seed: null,
+        use_ref: false,
+        auto_ref: false,
+      },
+    },
+  };
+
+  // Unchanged FLUX.3 sidebar stays clean even when FLUX.2 fields differ
+  const clean = computeStaleDetection({
+    selectedGalleryItem: flux3Run,
+    sidebarSettings: {
+      pipeline: 'flux3pdd',
+      selectedEngine: 'flux3pdd',
+      quantization: 'nvfp4',
+      f3Steps: '8',
+      f3Megapixels: 0.7,
+      prompt: STOCK_PROMPTS.flux3_no_ref,
+      promptDirty: false,
+      seed: null,
+      useRefEnabled: false,
+      autoRef: false,
+      // FLUX.2 fields differ — must never trigger stale on FLUX.3
+      steps: 4,
+      cfg: 1.5,
+      megapixels: 1.4,
+      draftRefine: true,
+      paletteMode: 'dominant',
+      panelMode: true,
+    },
+  });
+  assert.equal(clean.isStale, false);
+  assert.deepEqual(clean.reasons, []);
+
+  // Changing f3Megapixels or f3Steps flags stale
+  const mpChanged = computeStaleDetection({
+    selectedGalleryItem: flux3Run,
+    sidebarSettings: {
+      pipeline: 'flux3pdd',
+      selectedEngine: 'flux3pdd',
+      quantization: 'nvfp4',
+      f3Steps: '4',
+      f3Megapixels: 1.25,
+      prompt: STOCK_PROMPTS.flux3_no_ref,
+      promptDirty: false,
+      seed: null,
+      useRefEnabled: false,
+      autoRef: false,
+    },
+  });
+  assert.equal(mpChanged.isStale, true);
+  assert.ok(mpChanged.reasons.includes('PDD steps changed: 8 → 4'));
+  assert.ok(mpChanged.reasons.includes('Resolution changed: 0.70 MP → 1.25 MP'));
+});
+
+test('Stale Detection: FLUX.3 auto_ref per-page stock prompt switching does not produce false stale', () => {
+  const page1Unguided = {
+    run: {
+      id: 'f3-p1',
+      pipeline: 'flux3pdd',
+      input_sha256: 'h-p1',
+      refs_sha256: [],
+      submitted: {
+        pipeline: 'flux3pdd',
+        engine: 'flux3pdd',
+        f3_steps: '8',
+        megapixels: 0.7,
+        prompt: STOCK_PROMPTS.flux3_no_ref,
+        prompt_is_default: true,
+        use_ref: true,
+        auto_ref: true,
+      },
+    },
+  };
+  const page2Chained = {
+    reference_url: '/api/media?path=p1.png',
+    reference_path: '/disk/p1.png',
+    run: {
+      id: 'f3-p2',
+      pipeline: 'flux3pdd',
+      input_sha256: 'h-p2',
+      refs_sha256: ['h-out-1'],
+      submitted: {
+        pipeline: 'flux3pdd',
+        engine: 'flux3pdd',
+        f3_steps: '8',
+        megapixels: 0.7,
+        prompt: STOCK_PROMPTS.flux3_with_ref,
+        prompt_is_default: true,
+        use_ref: true,
+        auto_ref: true,
+        ref_path: '/disk/p1.png',
+      },
+    },
+  };
+
+  const sidebar = {
+    pipeline: 'flux3pdd',
+    selectedEngine: 'flux3pdd',
+    f3Steps: '8',
+    f3Megapixels: 0.7,
+    prompt: STOCK_PROMPTS.flux3_no_ref,
+    promptDirty: false,
+    useRefEnabled: true,
+    autoRef: true,
+    refDigest: '',
+    refPath: '',
+  };
+
+  assert.equal(computeStaleDetection({ selectedGalleryItem: page1Unguided, sidebarSettings: sidebar }).isStale, false);
+  assert.equal(computeStaleDetection({ selectedGalleryItem: page2Chained, sidebarSettings: sidebar }).isStale, false);
+
+  // If user edits prompt in sidebar, mismatch IS flagged stale on page 2
+  const edited = computeStaleDetection({
+    selectedGalleryItem: page2Chained,
+    sidebarSettings: { ...sidebar, prompt: 'custom authored prompt', promptDirty: true },
+  });
+  assert.equal(edited.isStale, true);
+  assert.ok(edited.reasons.includes('Prompt text modified'));
+});
+
+test('Config Diff: compares quantization and f3_steps alongside FLUX.2 fields', () => {
+  const diffs = diffRunConfigs(
+    { pipeline: 'flux3pdd', engine: 'flux3pdd', quantization: 'nvfp4', f3_steps: '8', megapixels: 0.7 },
+    { pipeline: 'flux3pdd', engine: 'flux3pdd', quantization: 'fp8', f3_steps: '4', megapixels: 1.25 },
+  );
+  assert.deepEqual(diffs.map((d) => d.field), ['quantization', 'f3_steps', 'megapixels']);
 });

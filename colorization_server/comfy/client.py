@@ -39,6 +39,17 @@ class ComfyUIClient:
         except requests.RequestException:
             return False
 
+    def object_info(self, class_type: str, timeout: float = 10.0) -> dict | None:
+        """Node definition for one class ('/object_info/<class>'); None when
+        the node or the backend is unavailable — callers fail closed."""
+        try:
+            resp = self.session.get(f"{self.base_url}/object_info/{class_type}", timeout=timeout)
+            if not resp.ok:
+                return None
+            return resp.json().get(class_type)
+        except (requests.RequestException, ValueError):
+            return None
+
     def upload_bytes(self, data: bytes, name_hint: str = "input.png") -> str:
         """Upload raw image bytes; returns the server-side filename."""
         name = f"svc_{self.client_id}_{uuid.uuid4().hex[:6]}_{name_hint}"
@@ -168,12 +179,39 @@ class ComfyUIClient:
         elif state == "pending":
             self.delete_queued(prompt_id)
 
+    def require_idle_queue(self, timeout: float = 3.0) -> None:
+        """Require a successful snapshot with no running or pending prompts."""
+        try:
+            response = self.session.get(f"{self.base_url}/queue", timeout=timeout)
+            response.raise_for_status()
+            queue = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise ComfyError(f"Cannot verify ComfyUI queue at {self.server_address}") from exc
+        if not isinstance(queue, dict) or not all(
+            isinstance(queue.get(key), list) for key in ("queue_running", "queue_pending")
+        ):
+            raise ComfyError(f"Invalid ComfyUI queue state at {self.server_address}")
+        if queue["queue_running"] or queue["queue_pending"]:
+            raise ComfyError(f"ComfyUI at {self.server_address} has running or queued work")
+
+    def _request_free(self, timeout: float) -> None:
+        response = self.session.post(f"{self.base_url}/free",
+                                     json={"unload_models": True, "free_memory": True},
+                                     timeout=timeout)
+        response.raise_for_status()
+
+    def free_idle_memory(self, timeout: float = 3.0) -> None:
+        """Ask the idle ComfyUI worker to unload models and release its cache."""
+        self.require_idle_queue(timeout)
+        try:
+            self._request_free(timeout)
+        except requests.RequestException as exc:
+            raise ComfyError(f"ComfyUI at {self.server_address} did not accept the memory release") from exc
+
     def free_memory(self, timeout: float = 10.0) -> None:
         """Ask ComfyUI to unload models and free its cache (best-effort)."""
         try:
-            self.session.post(f"{self.base_url}/free",
-                              json={"unload_models": True, "free_memory": True},
-                              timeout=timeout)
+            self._request_free(timeout)
         except requests.RequestException:
             pass
 

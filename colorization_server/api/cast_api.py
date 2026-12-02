@@ -1,13 +1,8 @@
-"""Isolated v3 cast API slice: capabilities / analyze / hint edit+route / bank.
-
-Dependency-injected over pipeline.cast; adapter unavailability is reported
-verbatim and never faked; uploads share the phone/bench size cap and decode
-via engines.image_codec. Routes are mounted by run.py only, CPU-only, and
-pipeline_v3 generation stays gated in pipeline.artifacts.
-"""
+"""Cast review, hint authoring and named character-bank endpoints."""
 from __future__ import annotations
 
 import io
+import hashlib
 import json
 import os
 import threading
@@ -15,6 +10,7 @@ from typing import Any, Optional
 
 import numpy as np
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 from PIL import Image
 
 from config import MAX_PAGE_BYTES
@@ -182,6 +178,7 @@ class CastApi:
         embedder: Any = None,
         classifier: Any = None,
         bank_store: Any = None,
+        review: Any = None,
         hw: HardwareProfile | None = None,
         analysis_cache_bytes: int = 256 * 1024 * 1024,
         max_decoded_pixels: int = 40_000_000,
@@ -195,6 +192,7 @@ class CastApi:
         self._embedder = embedder if embedder is not None else CachedMagiv2EmbedderAdapter()
         self._classifier = classifier
         self._bank_store = bank_store if bank_store is not None else InMemoryBankStore()
+        self._review = review
         # Capability reporting never initializes CUDA: default to a CPU-only
         # profile; hardware adaptation happens only inside cleared model runs.
         self._hw = hw if hw is not None else HardwareProfile(
@@ -228,6 +226,99 @@ class CastApi:
             "/api/cast/bank",
             dependencies=[Depends(_size_guard(self._max_json_bytes, "JSON body"))],
         )(self._bank_put_route)
+        if self._review is not None:
+            app.get("/api/cast/review/bank")(self._review_bank_route)
+            guards = [Depends(_size_guard(self._max_upload_bytes, "upload"))]
+            app.post("/api/cast/review/references", dependencies=guards)(self._review_reference_route)
+            app.post("/api/cast/review/analyze", dependencies=guards)(self._review_analyze_route)
+            app.post("/api/cast/review/extract", dependencies=guards)(self._review_extract_route)
+            app.post("/api/cast/review/profile", dependencies=[Depends(_size_guard(self._max_json_bytes, "JSON body"))])(self._review_profile_route)
+            app.post("/api/cast/review/reference-set", dependencies=[Depends(_size_guard(self._max_json_bytes, "JSON body"))])(self._review_set_route)
+            app.get("/api/cast/review/crop")(self._review_crop_route)
+
+    @staticmethod
+    def _review_text(value: str, label: str, limit: int = 200) -> str:
+        value = value.strip()
+        if not value or len(value) > limit:
+            raise HTTPException(status_code=400, detail=f"{label} must contain 1 to {limit} characters")
+        return value
+
+    def _review_bank_route(self, scope: str = "") -> dict:
+        scope = self._review_text(scope, "Bank scope")
+        return {**self._review.bank(scope), "unavailable_reason": self._review.unavailable_reason()}
+
+    def _review_profile_route(self, changes: dict = Body(...)) -> dict:
+        scope = self._review_text(str(changes.get("scope", "")), "Bank scope")
+        try:
+            return self._review.update_profile(scope, str(changes.get("id", "")), changes)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=exc.args[0]) from exc
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def _review_set_route(self, changes: dict = Body(...)) -> dict:
+        scope = self._review_text(str(changes.get("scope", "")), "Bank scope")
+        try:
+            return self._review.update_reference_set(scope, changes)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=exc.args[0]) from exc
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def _review_crop_route(self, scope: str, character_id: str, crop_id: str):
+        try:
+            image = self._review.crop_image(self._review_text(scope, "Bank scope"), character_id, crop_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=exc.args[0]) from exc
+        return Response(image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    def _review_reference_route(
+        self, scope: str = Form(...), name: str = Form(...),
+        files: list[UploadFile] = File(...), replace_crop: str = Form(""), character_id: str = Form(""),
+    ) -> dict:
+        scope = self._review_text(scope, "Bank scope")
+        name = self._review_text(name, "Character name", 100)
+        if not 1 <= len(files) <= 12:
+            raise HTTPException(status_code=400, detail="Upload between 1 and 12 reference crops")
+        examples = []
+        remaining = self._max_upload_bytes
+        for file in files:
+            raw = self._read_bounded(file.file, remaining)
+            remaining -= len(raw)
+            examples.append((raw, self._decode_page(raw)))
+        try:
+            return self._review.add_examples(scope, name, examples, character_id=character_id, replace_crop=replace_crop)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (RuntimeError, ImportError, OSError) as exc:
+            raise HTTPException(status_code=503, detail=f"MAGIv2 could not embed references: {exc}") from exc
+
+    def _review_analyze_route(self, scope: str = Form(...), image: UploadFile = File(...)) -> dict:
+        scope = self._review_text(scope, "Bank scope")
+        raw = self._read_bounded(image.file, self._max_upload_bytes)
+        raster = self._decode_page(raw)
+        try:
+            return {**self._review.analyze(scope, raster), "page_digest": hashlib.sha256(raw).hexdigest()}
+        except (RuntimeError, ImportError, OSError, ValueError) as exc:
+            raise HTTPException(status_code=503, detail=f"MAGIv2 could not analyze the page: {exc}") from exc
+
+    def _review_extract_route(self, scope: str = Form(...), boxes: str = Form(...), name: str = Form(""),
+                              image: UploadFile = File(...)) -> Response:
+        scope = self._review_text(scope, "Bank scope")
+        try:
+            requested = json.loads(boxes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="boxes must be a JSON list") from exc
+        if not isinstance(requested, list) or not 1 <= len(requested) <= self._max_hint_points:
+            raise HTTPException(status_code=400, detail=f"Send between 1 and {self._max_hint_points} boxes")
+        raw = self._read_bounded(image.file, self._max_upload_bytes)
+        raster = self._decode_page(raw)
+        try:
+            archive, filename = self._review.extract_boxes(scope, raster, requested, name)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return Response(archive, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
     def _limits(self) -> dict[str, Any]:
         return {

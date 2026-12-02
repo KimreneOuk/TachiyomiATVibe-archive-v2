@@ -7,26 +7,64 @@ import {
   restorationVariantReadiness, restorationWired,
 } from './restoration_variant.js';
 
+export const FLUX3_MODEL = 'flux3pdd';
+export const PDD_STEPS = ['8', '4', '2'];
+export const F3_MEGAPIXELS_MIN = 0.25;
+export const F3_MEGAPIXELS_MAX = 1.5;
+export const F3_MEGAPIXELS_STEP = 0.05;
+export const F3_MEGAPIXELS_DEFAULT = 0.7;
+
+const PROMPT_BUBBLES =
+  'Preserve all speech bubbles, dialogue, lettering, punctuation, and sound effects exactly. ' +
+  'Keep bubbles white with crisp borders and do not blur, redraw, or replace the text.';
+
+export const STOCK_PROMPTS = {
+  flux2: 'colour, high-quality, high-definition, high-resolution, accuracy, consistency',
+  flux3_no_ref: [
+    'Colorize <ref_image_0> into a polished, professionally hand-colored Japanese manga page.',
+    'Independently determine appropriate colors for each character based on their visual appearance, design and context. Maintain consistent hair colors, eye colors, skin tones and clothing colors for the same character across every panel.',
+    'Apply rich but balanced colors, artistic anime-style cel shading, coherent directional lighting, natural shadows and subtle highlights. Ensure natural skin tones throughout connected body regions, even when separated by accessories, straps or overlapping line art.',
+    'Fully colorize and enhance existing background elements with believable material colors, environmental lighting and atmospheric depth. Where backgrounds are intentionally blank, abstract or minimally drawn, preserve their simplicity using white space, subtle gradients or appropriate atmospheric tones. Never invent scenery, architecture or objects that are absent from the original artwork.',
+    'Preserve the original line art, character designs, anatomy, facial expressions, poses, composition and panel layout. Keep speech bubbles white, lettering unchanged and panel gutters clean.',
+    "The finished page features expressive, harmonious colors and artistic depth while faithfully retaining the original manga artist's style and visual storytelling.",
+    PROMPT_BUBBLES,
+  ].join('\n\n'),
+  flux3_with_ref: [
+    "Colorize the first image using the second image exclusively as a character color reference. Match each corresponding character's hair color, eye color, skin tone and clothing palette consistently across all panels.",
+    'Apply rich anime-style cel shading, natural skin tones, expressive lighting, controlled highlights and harmonious colors. Render the existing environments with distinct material colors, natural shadows and subtle atmospheric depth. Undrawn backgrounds retain their original white space, abstract tones or simple gradients.',
+    'The result is a fully colored Japanese manga page with the original character designs, facial features, hairstyles, expressions, anatomy, line art, background geometry, composition, panel layout and lettering preserved.',
+    PROMPT_BUBBLES,
+  ].join('\n\n'),
+};
+
 export const CONFIG_DEFAULTS = {
-  // User directive "never undo what FLUX did": new tabs start on pipeline_v1,
-  // whose unset restoration variant resolves to the raw_flux delivery
-  // default. legacy_v0 stays explicitly selectable as the historical baseline.
+  // User directive "never undo what FLUX did": FLUX.2 tabs use pipeline_v1,
+  // whose unset restoration variant resolves to the raw_flux delivery default.
+  // New tabs default to FLUX.3 Klein Base + Turbo PDD with independent
+  // per-family resolution (FLUX.3 = 0.70 MP, FLUX.2 = 1.0 MP).
   pipeline: 'pipeline_v1',
   v2Spec: null,
   restorationVariant: '',
   seedMode: 'random',
   pinnedSeed: '42',
-  prompt: 'colour, high-quality, high-definition, high-resolution, accuracy, consistency',
+  prompt: STOCK_PROMPTS.flux3_no_ref,
+  promptDirty: false,
   steps: 2,
   cfg: 1.0,
   megapixels: 1.0,
-  selectedEngine: 'nvfp4',
+  selectedEngine: FLUX3_MODEL,
+  f2Engine: 'nvfp4',
+  f3Quantization: 'nvfp4',
   selectedEncoder: 'fp4',
+  f3Steps: '8',
+  f3Megapixels: F3_MEGAPIXELS_DEFAULT,
   draftRefine: false,
   draftSource: 'mcv2enh',
   draftStyle: 'neutral',
   paletteMode: 'legacy',
   nativeReference: false,
+  castPrompt: false,
+  referenceSetId: '',
   panelMode: false,
   panelUpscale: false,
   outputFormat: 'png',
@@ -37,6 +75,128 @@ export const CONFIG_DEFAULTS = {
   refPath: '',
   refDigest: null,
 };
+
+export const isFlux3 = (config) => config?.selectedEngine === FLUX3_MODEL;
+
+export function getModelFamily(config) {
+  return isFlux3(config) ? 'flux3' : 'flux2';
+}
+
+export function getQuantization(config) {
+  if (isFlux3(config)) {
+    return config?.f3Quantization || 'nvfp4';
+  }
+  if (config?.selectedEngine === 'fp8' || config?.selectedEngine === 'nvfp4') {
+    return config.selectedEngine;
+  }
+  return config?.f2Engine || 'nvfp4';
+}
+
+export function hasExplicitRef(config) {
+  return Boolean(!config?.castPrompt && config?.useRefEnabled && (config?.refFile || config?.refPath));
+}
+
+export function isAutoChainFirstPageUnguided(config) {
+  return Boolean(!config?.castPrompt && config?.useRefEnabled && config?.autoRef && !config?.refFile && !config?.refPath);
+}
+
+export function resolveStockPrompt(config, stockPrompts = STOCK_PROMPTS) {
+  if (!isFlux3(config)) {
+    return stockPrompts.flux2 || STOCK_PROMPTS.flux2;
+  }
+  if (config?.castPrompt) return stockPrompts.flux3_no_ref || STOCK_PROMPTS.flux3_no_ref;
+  // Explicit reference attached, OR reference guidance enabled without auto-chain
+  // (manual reference intent): use the 2-image character reference prompt.
+  // When auto-chain is enabled with no manual ref, Page 1 runs unguided (1-image)
+  // and Page 2+ receives the prior page as reference.
+  if (config?.useRefEnabled && (hasExplicitRef(config) || !config?.autoRef)) {
+    return stockPrompts.flux3_with_ref || STOCK_PROMPTS.flux3_with_ref;
+  }
+  return stockPrompts.flux3_no_ref || STOCK_PROMPTS.flux3_no_ref;
+}
+
+export function getPromptStateInfo(config, stockPrompts = STOCK_PROMPTS) {
+  if (config?.promptDirty) {
+    return {
+      mode: 'custom',
+      badge: 'Custom Authored',
+      tone: 'warn',
+      hint: 'Custom prompt preserved across model or reference switches. Click Reset to restore model default.',
+    };
+  }
+  if (!isFlux3(config)) {
+    return {
+      mode: 'flux2',
+      badge: 'Default: FLUX.2 (Tags)',
+      tone: 'neutral',
+      hint: 'FLUX.2 style/quality tags. Reference palette colors are injected separately via palette extraction.',
+    };
+  }
+  if (isAutoChainFirstPageUnguided(config)) {
+    return {
+      mode: 'flux3_auto_ref',
+      badge: 'Default: FLUX.3 (Auto-Chain)',
+      tone: 'info',
+      hint: 'Auto-chain active: Page 1 uses the 1-image prompt (<ref_image_0>); Page 2+ switches automatically to the +Reference prompt per page.',
+    };
+  }
+  if (resolveStockPrompt(config, stockPrompts) === (stockPrompts.flux3_with_ref || STOCK_PROMPTS.flux3_with_ref)) {
+    return {
+      mode: 'flux3_with_ref',
+      badge: 'Default: FLUX.3 (+Reference)',
+      tone: 'info',
+      hint: 'Reference active: instructs FLUX.3 to treat image 1 as page linework and image 2+ strictly as character color reference.',
+    };
+  }
+  return {
+    mode: 'flux3_no_ref',
+    badge: 'Default: FLUX.3 (1-image)',
+    tone: 'studio',
+    hint: '1-image mode: describes only the original page (<ref_image_0>). Authored edits stay preserved until Reset.',
+  };
+}
+
+export function buildModelFamilyPatch(config, family, stockPrompts = STOCK_PROMPTS) {
+  const nextEngine = family === 'flux3'
+    ? FLUX3_MODEL
+    : (config?.f2Engine === 'fp8' ? 'fp8' : 'nvfp4');
+  const patch = { selectedEngine: nextEngine };
+  if (family !== 'flux3' && config?.castPrompt) patch.castPrompt = false;
+  const nextConfig = { ...config, ...patch };
+  if (!config?.promptDirty) {
+    patch.prompt = resolveStockPrompt(nextConfig, stockPrompts);
+  }
+  return patch;
+}
+
+export function buildQuantizationPatch(config, quant) {
+  if (isFlux3(config)) {
+    const normalized = quant === 'nvfp4' ? 'nvfp4' : 'nvfp4';
+    return { f3Quantization: normalized, selectedEngine: FLUX3_MODEL };
+  }
+  const normalized = quant === 'fp8' ? 'fp8' : 'nvfp4';
+  return { f2Engine: normalized, selectedEngine: normalized };
+}
+
+export function buildRefTogglePatch(config, fields, stockPrompts = STOCK_PROMPTS) {
+  const nextConfig = { ...config, ...fields };
+  const patch = { ...fields };
+  if (!nextConfig.promptDirty) {
+    patch.prompt = resolveStockPrompt(nextConfig, stockPrompts);
+  }
+  return patch;
+}
+
+export function buildPromptEditPatch(nextPrompt) {
+  return { prompt: nextPrompt, promptDirty: true };
+}
+
+export function buildPromptResetPatch(config, stockPrompts = STOCK_PROMPTS) {
+  return {
+    prompt: resolveStockPrompt(config, stockPrompts),
+    promptDirty: false,
+  };
+}
 
 const isFileRef = (value) =>
   (typeof File !== 'undefined' && value instanceof File) ||
@@ -127,6 +287,20 @@ export function validateConfigForQueue({ config, catalog }) {
       errors.push('seed must be within 0..10^14 (shipped random space)');
     }
   }
+  if (isFlux3(config)) {
+    if (!PDD_STEPS.includes(String(config.f3Steps))) {
+      errors.push(`PDD steps must be one of ${PDD_STEPS.join(', ')} (got '${config.f3Steps}')`);
+    }
+    const f3Mp = Number(config.f3Megapixels ?? F3_MEGAPIXELS_DEFAULT);
+    if (!Number.isFinite(f3Mp) || f3Mp < F3_MEGAPIXELS_MIN || f3Mp > F3_MEGAPIXELS_MAX) {
+      errors.push(`FLUX.3 megapixels must be between ${F3_MEGAPIXELS_MIN} and ${F3_MEGAPIXELS_MAX}`);
+    }
+    if (config.draftRefine) errors.push('FLUX.3 does not support draft refine (fixed PDD workflow)');
+    if (config.panelMode) errors.push('FLUX.3 does not support panel mode');
+    if (config.panelUpscale) errors.push('FLUX.3 does not support panel upscale');
+    return { ok: errors.length === 0, errors };
+  }
+  if (config.castPrompt) errors.push('Cast colors in prompt requires FLUX.3.');
   const v2 = v2SubmissionReadiness({
     pipeline: config.pipeline,
     spec: config.v2Spec,
@@ -172,13 +346,19 @@ export function buildRunSnapshotConfig({ config, catalog }) {
     wired: restorationWired(entry),
     knownVariants: parseRestorationCatalog(entry).known,
   });
+  const flux3Active = isFlux3(config);
+  const f3Mp = Number(config.f3Megapixels ?? F3_MEGAPIXELS_DEFAULT);
   return {
-    pipeline: config.pipeline,
+    pipeline: flux3Active ? FLUX3_MODEL : config.pipeline,
+    engine: config.selectedEngine,
+    quantization: getQuantization(config),
+    f3_steps: flux3Active ? String(config.f3Steps) : null,
     seed: config.seedMode === 'pinned' ? (String(config.pinnedSeed).trim() !== '' ? Number(String(config.pinnedSeed).trim()) : null) : null,
     prompt: config.prompt,
+    prompt_is_default: !config.promptDirty,
     steps: config.steps,
     cfg: config.cfg,
-    megapixels: config.megapixels,
+    megapixels: flux3Active ? f3Mp : config.megapixels,
     selectedEngine: config.selectedEngine,
     selectedEncoder: config.selectedEncoder,
     draftRefine: config.draftRefine,
@@ -221,6 +401,23 @@ export function buildJobRecord({ tabId, label, config, catalog, input, ref, sess
 export function buildJobFormData({ job, engineFiles, encoderFiles }) {
   const { config, input, ref } = job;
   const formData = new FormData();
+  const castPrompt = Boolean(config.castPrompt);
+  if (castPrompt) {
+    if (!isFlux3(config) || !input?.castGuidance) throw new Error('Cast guidance requires captured FLUX.3 pages.');
+    formData.append('cast_page_guidance', JSON.stringify(input.castGuidance));
+  }
+  if (isFlux3(config)) {
+    // FLUX.3 Klein Base + Turbo PDD: the engine id routes the run to the
+    // ComfyUI Desktop backend and f3_megapixels carries the FLUX.3 resolution;
+    // unet/encoder stay FLUX.2-only.
+    formData.append('engine', FLUX3_MODEL);
+    formData.append('f3_steps', String(config.f3Steps));
+    formData.append('f3_megapixels', String(config.f3Megapixels ?? F3_MEGAPIXELS_DEFAULT));
+  } else {
+    formData.append('engine', 'flux2klein');
+    formData.append('unet_name', engineFiles[config.selectedEngine] || '');
+    formData.append('encoder_name', encoderFiles[config.selectedEncoder] || '');
+  }
   formData.append('pipeline', config.pipeline);
   const v2 = v2SubmissionReadiness({ pipeline: config.pipeline, spec: config.v2Spec, caps: job.v2Caps });
   if (v2.ok && v2.fields) {
@@ -235,16 +432,15 @@ export function buildJobFormData({ job, engineFiles, encoderFiles }) {
   Object.entries(restorationFields).forEach(([key, value]) => formData.append(key, value));
   formData.append('seed', config.seedMode === 'pinned' ? String(config.pinnedSeed).trim() : '');
   formData.append('prompt', config.prompt);
-  formData.append('use_ref', config.useRefEnabled);
+  formData.append('prompt_is_default', String(!config.promptDirty));
+  formData.append('use_ref', !castPrompt && config.useRefEnabled);
   formData.append('folder_name', job.sessionName);
   formData.append('steps', config.steps);
-  formData.append('auto_ref', config.autoRef);
+  formData.append('auto_ref', !castPrompt && config.autoRef);
   formData.append('cfg', config.cfg);
   formData.append('megapixels', config.megapixels);
   formData.append('watermark', config.watermark);
   formData.append('output_format', config.outputFormat);
-  formData.append('unet_name', engineFiles[config.selectedEngine] || '');
-  formData.append('encoder_name', encoderFiles[config.selectedEncoder] || '');
   formData.append('panel_mode', config.panelMode);
   formData.append('panel_upscale', config.panelUpscale);
   formData.append('draft_refine', config.draftRefine);
@@ -253,9 +449,9 @@ export function buildJobFormData({ job, engineFiles, encoderFiles }) {
   formData.append('f2_palette_mode', config.paletteMode);
   formData.append('f2_native_reference', config.nativeReference);
 
-  if (ref?.blob) {
+  if (!castPrompt && ref?.blob) {
     formData.append('ref_file', ref.blob, ref.name || 'reference');
-  } else if (ref?.path) {
+  } else if (!castPrompt && ref?.path) {
     formData.append('ref_path', ref.path);
   }
 
@@ -281,20 +477,69 @@ export function releaseJobSources(job) {
 
 // Maps a stored run snapshot back into config-tab fields; mirrors the legacy
 // restore semantics including snake/camel aliases, never inventing values.
-export function restoreConfigFromSnapshot(snapshot) {
+export function restoreConfigFromSnapshot(snapshot, stockPrompts = STOCK_PROMPTS) {
   if (!snapshot) return {};
   const patch = {};
-  if (snapshot.pipeline !== undefined) patch.pipeline = snapshot.pipeline;
+  if (snapshot.reference_mode !== undefined) patch.castPrompt = snapshot.reference_mode === 'cast_prompt';
+  if (snapshot.cast_set_id !== undefined) patch.referenceSetId = snapshot.cast_set_id || '';
+  const snapshotIsFlux3 = snapshot.pipeline === FLUX3_MODEL || snapshot.engine === FLUX3_MODEL;
+  if (snapshotIsFlux3) {
+    // A FLUX.3 run: the pipeline field is the engine identity here; the
+    // FLUX.2 pipeline value and FLUX.2 megapixels stay untouched.
+    patch.selectedEngine = FLUX3_MODEL;
+    if (snapshot.f3_steps !== undefined && snapshot.f3_steps !== null) {
+      patch.f3Steps = String(snapshot.f3_steps);
+    }
+    if (snapshot.megapixels !== undefined && snapshot.megapixels !== null) {
+      patch.f3Megapixels = Number(snapshot.megapixels);
+    }
+    if (snapshot.quantization !== undefined && snapshot.quantization !== null) {
+      patch.f3Quantization = String(snapshot.quantization);
+    }
+  } else {
+    if (snapshot.engine !== undefined) {
+      patch.selectedEngine = snapshot.engine;
+      if (snapshot.engine === 'nvfp4' || snapshot.engine === 'fp8') {
+        patch.f2Engine = snapshot.engine;
+      }
+    } else if (snapshot.selectedEngine !== undefined) {
+      patch.selectedEngine = snapshot.selectedEngine;
+      if (snapshot.selectedEngine === 'nvfp4' || snapshot.selectedEngine === 'fp8') {
+        patch.f2Engine = snapshot.selectedEngine;
+      }
+    } else if (snapshot.quantization === 'nvfp4' || snapshot.quantization === 'fp8') {
+      patch.selectedEngine = snapshot.quantization;
+      patch.f2Engine = snapshot.quantization;
+    }
+    if (snapshot.megapixels !== undefined && snapshot.megapixels !== null) {
+      patch.megapixels = Number(snapshot.megapixels);
+    }
+  }
+  if (snapshot.pipeline !== undefined && snapshot.pipeline !== FLUX3_MODEL) patch.pipeline = snapshot.pipeline;
   if (snapshot.seed !== undefined && snapshot.seed !== null) {
     patch.seedMode = 'pinned';
     patch.pinnedSeed = String(snapshot.seed);
   }
-  if (snapshot.prompt !== undefined) patch.prompt = snapshot.prompt;
-  if (snapshot.steps !== undefined) patch.steps = Number(snapshot.steps);
+  if (snapshot.prompt !== undefined) {
+    patch.prompt = snapshot.base_prompt ?? snapshot.prompt;
+    if (snapshot.prompt_is_default !== undefined && snapshot.prompt_is_default !== null) {
+      patch.promptDirty = !snapshot.prompt_is_default;
+    } else {
+      const knownStocks = new Set([
+        STOCK_PROMPTS.flux2,
+        STOCK_PROMPTS.flux3_no_ref,
+        STOCK_PROMPTS.flux3_with_ref,
+        stockPrompts?.flux2,
+        stockPrompts?.flux3_no_ref,
+        stockPrompts?.flux3_with_ref,
+      ].filter(Boolean));
+      patch.promptDirty = !knownStocks.has(String(snapshot.prompt));
+    }
+  }
+  if (snapshot.steps !== undefined && !snapshotIsFlux3) patch.steps = Number(snapshot.steps);
   if (snapshot.cfg !== undefined) patch.cfg = Number(snapshot.cfg);
-  if (snapshot.megapixels !== undefined) patch.megapixels = Number(snapshot.megapixels);
-  if (snapshot.selectedEngine !== undefined) patch.selectedEngine = snapshot.selectedEngine;
   if (snapshot.selectedEncoder !== undefined) patch.selectedEncoder = snapshot.selectedEncoder;
+  else if (snapshot.encoder !== undefined) patch.selectedEncoder = snapshot.encoder;
   if (snapshot.draft_refine !== undefined) patch.draftRefine = Boolean(snapshot.draft_refine);
   else if (snapshot.draftRefine !== undefined) patch.draftRefine = Boolean(snapshot.draftRefine);
   if (snapshot.draft_source !== undefined) patch.draftSource = snapshot.draft_source;

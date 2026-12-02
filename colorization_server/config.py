@@ -35,6 +35,13 @@ COMFY_PORTABLE_DIR = REPO_DIR / "manga_coloring_tool_2" / "ComfyUI_windows_porta
 COMFY_PYTHON = COMFY_PORTABLE_DIR / "python_embeded" / "python.exe"
 COMFY_MAIN = COMFY_PORTABLE_DIR / "ComfyUI" / "main.py"
 
+# --- ComfyUI Desktop (FLUX.3 PDD backend) --------------------------------
+# The FLUX.3 Klein base + turbo PDD weights and the Flux3PDDLoader custom
+# node live in the ComfyUI Desktop install; FLUX.2 stays on the portable
+# child above. Each engine talks to exactly one of the two.
+COMFY_DESKTOP_PORT = 8189
+COMFY_DESKTOP_ADDRESS = f"{COMFY_HOST}:{COMFY_DESKTOP_PORT}"
+
 # --- shared workflows -----------------------------------------------------
 WORKFLOW_FILE = PACKAGE_DIR / "workflows" / "workflow_api_img2img.json"
 REFINE_WORKFLOW_FILE = PACKAGE_DIR / "workflows" / "workflow_api_refine.json"

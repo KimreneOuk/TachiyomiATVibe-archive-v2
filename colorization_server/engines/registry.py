@@ -133,18 +133,20 @@ class EngineRegistry:
         takes the worker — the swap half of the park/swap discipline."""
         if self._engines.get(finished_model, {}).get("proxy"):
             return
-        for name, engine in self._engines.items():
-            if name == finished_model or not engine.get("proxy"):
-                continue
-            svc = engine.get("service")
-            if svc is None or not callable(getattr(svc, "warm", None)) or not svc.warm():
-                continue
-            try:
-                engine["unload"]()
-                print(f"[registry] parked proxy engine '{name}' "
-                      f"(cache freed for '{finished_model}')", flush=True)
-            except Exception as exc:
-                print(f"[registry] parking proxy '{name}' failed: {exc}", flush=True)
+        with self._exec_lock:
+            for name, engine in self._engines.items():
+                if name == finished_model or not engine.get("proxy"):
+                    continue
+                svc = engine.get("service")
+                if svc is None or not callable(getattr(svc, "warm", None)) or not svc.warm():
+                    continue
+                try:
+                    release = engine.get("unload_idle", engine["unload"])
+                    release()
+                    print(f"[registry] parked proxy engine '{name}' "
+                          f"(cache freed for '{finished_model}')", flush=True)
+                except Exception as exc:
+                    print(f"[registry] parking proxy '{name}' failed: {exc}", flush=True)
 
     def park_aux(self, name: str) -> None:
         svc = self._aux.get(name, {}).get("service")

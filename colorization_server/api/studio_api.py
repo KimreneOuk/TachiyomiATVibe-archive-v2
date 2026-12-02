@@ -1,9 +1,11 @@
 """Studio API: the MCT2 web UI's routes, served by the unified service.
 
 Ported from the retired manga_coloring_tool_2/server.py. Generation goes
-through studio.batch_session -> the one Flux2KleinEngine (same engine as the
-phone path). The built React frontend is mounted at "/".
+through studio.batch_session -> the selected engine: the FLUX.2 Klein
+dispatcher or the FLUX.3 PDD runner (same engines as the phone path). The
+built React frontend is mounted at "/".
 """
+import hashlib
 import json
 import os
 import shutil
@@ -23,13 +25,17 @@ from PIL import Image
 
 from comfy.client import ComfyUIClient
 from config import (
+    COMFY_DESKTOP_ADDRESS,
     IMAGE_EXTENSIONS,
     OUTPUT_BASE_DIR,
     PACKAGE_DIR,
+    PROMPT_DEFAULT,
     TEMP_INPUTS_DIR,
 )
 from engines.flux2_klein import Flux2KleinEngine
+from engines.flux3_pdd import PROMPT_NO_REFERENCE, PROMPT_WITH_REFERENCE
 from studio import cbz_converter, image_utils, library_manager, manga_reader, steganography
+from studio.cast_guidance import parse_cast_guidance
 from studio.batch_session import (
     admit_studio_run,
     batch_process,
@@ -48,9 +54,17 @@ async def studio_lifespan(app):
 
 
 class StudioApi:
-    def __init__(self, engine: Flux2KleinEngine, client: ComfyUIClient):
+    def __init__(self, engine: Flux2KleinEngine, client: ComfyUIClient,
+                 flux3_backend_errors=None, flux3_run=None, flux3_client=None):
         self._engine = engine
         self._client = client
+        # FLUX.3 PDD surface: availability probe (handler-level rejection),
+        # registry-serialized studio run callable, and optional Desktop ComfyUI
+        # client for /api/status health, all wired in run.py. None keeps
+        # FLUX.2-only tests constructing the API unchanged.
+        self._flux3_backend_errors = flux3_backend_errors
+        self._flux3_run = flux3_run
+        self._flux3_client = flux3_client
         self._reader = manga_reader.reader
 
     def register(self, app: FastAPI) -> None:
@@ -58,6 +72,7 @@ class StudioApi:
             CORSMiddleware,
             allow_origins=[
                 "http://127.0.0.1:8760", "http://localhost:8760",
+                "http://127.0.0.1:8761", "http://localhost:8761",
                 "http://127.0.0.1:5173", "http://localhost:5173",
             ],
             allow_credentials=True,
@@ -68,9 +83,30 @@ class StudioApi:
         @app.get("/api/status")
         def get_server_status():
             ok = self._client.is_healthy()
-            return {"comfy_connected": ok,
-                    "comfy_address": self._client.server_address,
-                    "studio_busy": studio_busy()}
+            if self._flux3_client is not None:
+                f3_ok = bool(self._flux3_client.is_healthy())
+                f3_addr = self._flux3_client.server_address
+            elif self._flux3_backend_errors is not None:
+                try:
+                    f3_ok = len(self._flux3_backend_errors()) == 0
+                except Exception:
+                    f3_ok = False
+                f3_addr = COMFY_DESKTOP_ADDRESS
+            else:
+                f3_ok = False
+                f3_addr = COMFY_DESKTOP_ADDRESS
+            return {
+                "comfy_connected": ok,
+                "comfy_address": self._client.server_address,
+                "flux3_connected": f3_ok,
+                "flux3_address": f3_addr,
+                "default_prompts": {
+                    "flux2": PROMPT_DEFAULT,
+                    "flux3_no_ref": PROMPT_NO_REFERENCE,
+                    "flux3_with_ref": PROMPT_WITH_REFERENCE,
+                },
+                "studio_busy": studio_busy(),
+            }
 
         app.post("/api/generate")(self.generate_batch_endpoint)
         app.post("/api/cancel")(self.cancel_generation)
@@ -89,16 +125,19 @@ class StudioApi:
                 else:
                     raise HTTPException(status_code=400, detail="Se requiere imagen o ruta válida.")
 
-                with Image.open(path_to_open) as img:
-                    img = img.convert("RGB").resize((150, 150))
-                    quantized = img.quantize(colors=6, method=Image.Quantize.MEDIANCUT)
-                    palette = quantized.getpalette()[:18]
+                with open(path_to_open, "rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                    source.seek(0)
+                    with Image.open(source) as img:
+                        img = img.convert("RGB").resize((150, 150))
+                        quantized = img.quantize(colors=6, method=Image.Quantize.MEDIANCUT)
+                        palette = quantized.getpalette()[:18]
 
                     hex_colors = []
                     for i in range(0, len(palette), 3):
                         hex_colors.append(f"#{palette[i]:02x}{palette[i+1]:02x}{palette[i+2]:02x}")
 
-                return {"colors": hex_colors}
+                return {"colors": hex_colors, "source_digest": digest}
             except Exception as exc:
                 raise HTTPException(status_code=500, detail=str(exc))
             finally:
@@ -319,8 +358,27 @@ class StudioApi:
         strength: str = Form(""),
         draft_chroma: str = Form(""),
         restoration_variant: str = Form(""),
+        engine: str = Form("flux2klein"),
+        f3_steps: str = Form(""),
+        f3_megapixels: Optional[str] = Form(None),
+        prompt_is_default: bool = Form(False),
+        cast_page_guidance: Optional[str] = Form(None),
     ):
         """Ejecuta la generación en lote transmitiendo eventos Server-Sent Events (SSE)."""
+        cast_guidance = None
+        if cast_page_guidance is not None:
+            try:
+                if engine != "flux3pdd" or use_folder_mode or not files or use_ref or auto_ref or ref_file or ref_path:
+                    raise ValueError("Cast prompt guidance requires FLUX.3 page uploads without image references or chaining.")
+                cast_guidance = parse_cast_guidance(cast_page_guidance, len(files))
+                digests = set()
+                for uploaded in files:
+                    digests.add(hashlib.file_digest(uploaded.file, "sha256").hexdigest())
+                    uploaded.file.seek(0)
+                if digests != cast_guidance.keys():
+                    raise ValueError("Cast guidance does not match the uploaded pages.")
+            except (ValueError, TypeError) as exc:
+                return JSONResponse(status_code=400, content={"error": str(exc)})
         # Validate BEFORE anything is persisted or streamed: a rejected
         # request must return an immediate HTTP 400 — not a 200 SSE stream
         # carrying an error event — and must leave no uploads on disk.
@@ -330,7 +388,10 @@ class StudioApi:
             encoder_name=encoder_name or None, draft_source=draft_source,
             draft_style=draft_style, draft_refine=draft_refine,
             evaluations=evaluations, strength=strength, draft_chroma=draft_chroma,
-            restoration_variant=restoration_variant)
+            restoration_variant=restoration_variant, panel_mode=panel_mode,
+            panel_upscale=panel_upscale, model_engine=engine, f3_steps=f3_steps,
+            f3_megapixels=f3_megapixels,
+            flux3_backend_errors=self._flux3_backend_errors)
         if preflight_errors:
             return JSONResponse(
                 status_code=400,
@@ -409,6 +470,13 @@ class StudioApi:
                     strength=strength,
                     draft_chroma=draft_chroma,
                     restoration_variant=restoration_variant,
+                    model_engine=engine,
+                    f3_steps=f3_steps,
+                    flux3_run=self._flux3_run,
+                    flux3_backend_errors=self._flux3_backend_errors,
+                    f3_megapixels=f3_megapixels,
+                    prompt_is_default=prompt_is_default,
+                    cast_page_guidance=cast_guidance,
                     cancel_event=cancel_event,
                 )
 

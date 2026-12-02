@@ -520,7 +520,7 @@ def test_flux3pdd_steps_are_validated_and_belong_to_flux3_only(svc):
     r = post({"engine": "flux3pdd", "tier": "quality", "p_f3_steps": "2"})
     assert r.status_code == 202, r.text
     settle(svc.base, "/lan/v1", r.json()["job_id"])
-    assert svc.records()[-1]["params"] == {"megapixels": 0.7, "prompt": "", "steps": "2"}, \
+    assert svc.records()[-1]["params"] == {"megapixels": 0.7, "prompt": "", "steps": "2", "seed": None}, \
         "a preset tier no longer sets FLUX.3's output size"
     r = post({"engine": "flux3pdd", "tier": "balanced"})
     settle(svc.base, "/lan/v1", r.json()["job_id"])

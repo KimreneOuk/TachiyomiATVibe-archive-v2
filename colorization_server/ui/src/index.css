@@ -50,25 +50,27 @@ body.dark {
   --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.8);
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
 
-html, body, #root {
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-}
+  html, body, #root {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
 
-body {
-  font-family: var(--font-sans);
-  background-color: var(--bg-root);
-  color: var(--text-main);
-  line-height: 1.5;
-  font-size: 14px;
-  transition: background-color 0.3s ease, color 0.3s ease;
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-root);
+    color: var(--text-main);
+    line-height: 1.5;
+    font-size: 14px;
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
 }
 
 /* Custom Scrollbars */
@@ -145,6 +147,33 @@ input[type="text"], input[type="number"], textarea, select {
   font-family: var(--font-sans);
   font-size: 14px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Compact Studio deck form density (overrides global padding/font-size) */
+.studio-deck input[type="text"],
+.studio-deck input[type="number"],
+.studio-deck textarea,
+.studio-deck select {
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 9px;
+}
+
+.studio-deck input[type="range"] {
+  height: 5px;
+}
+
+.studio-deck input[type="range"]::-webkit-slider-thumb {
+  width: 15px;
+  height: 15px;
+}
+
+.studio-deck details > summary {
+  list-style: none;
+}
+
+.studio-deck details > summary::-webkit-details-marker {
+  display: none;
 }
 
 input[type="text"]:focus, input[type="number"]:focus, textarea:focus, select:focus {

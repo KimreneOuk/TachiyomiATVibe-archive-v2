@@ -41,6 +41,7 @@ class CharacterSwatch:
     weight: float
     label: str = ""
     swatch_id: str = ""
+    description: str = ""
 
     def __post_init__(self) -> None:
         if len(self.rgb) != 3:
@@ -59,6 +60,7 @@ class CharacterSwatch:
             "hex": self.hex,
             "weight": float(self.weight),
             "label": self.label,
+            "description": self.description,
         }
 
     @classmethod
@@ -69,6 +71,7 @@ class CharacterSwatch:
             weight=float(d["weight"]),
             label=str(d.get("label", "")),
             swatch_id=str(d.get("swatch_id", "")),
+            description=str(d.get("description", "")),
         )
 
 
@@ -198,6 +201,7 @@ class CharacterBank:
     bank_id: str = ""
     revision: int = 1
     embedder_id: str = ""
+    reference_sets: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.bank_id:
@@ -242,6 +246,7 @@ class CharacterBank:
             "revision": int(self.revision),
             "embedder_id": self.embedder_id,
             "characters": [c.to_dict() for c in self.characters],
+            **({"reference_sets": self.reference_sets} if self.reference_sets else {}),
         }
 
     @classmethod
@@ -253,6 +258,7 @@ class CharacterBank:
             revision=int(d.get("revision", 1)),
             embedder_id=str(d.get("embedder_id", "")),
             characters=[CharacterProfile.from_dict(c, scope=scope) for c in d.get("characters", [])],
+            reference_sets=d.get("reference_sets", {}),
         )
 
 

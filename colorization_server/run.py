@@ -23,8 +23,9 @@ from api.jobs import JobStore
 from api.phone_api import PhoneApi
 from api.studio_api import StudioApi, studio_lifespan
 from comfy.client import ComfyUIClient
+from comfy.backend_handoff import ComfyBackendHandoff
 from comfy.supervisor import ComfyUISupervisor
-from config import MAX_PAGE_BYTES, RUNS_DIR, SERVICE_BIND, SERVICE_PORT
+from config import COMFY_DESKTOP_ADDRESS, MAX_PAGE_BYTES, RUNS_DIR, SERVICE_BIND, SERVICE_PORT
 from engines.registry import EngineRegistry
 from studio.batch_session import studio_busy
 
@@ -69,6 +70,10 @@ def _mount_cast(app: FastAPI) -> None:
     reachable; mask cache cap is env-tunable bytes (eviction answers 410).
     """
     from api.cast_api import CastApi
+    from config import STUDIO_DATA_DIR
+    from pipeline.cast.adapters import CachedMagiv2DetectorAdapter
+    from pipeline.cast.magiv2_runtime import Magiv2Runtime
+    from pipeline.cast.review import CastReview
 
     def _env_int(name: str, default: int) -> int:
         try:
@@ -76,7 +81,19 @@ def _mount_cast(app: FastAPI) -> None:
         except (TypeError, ValueError):
             return default
 
+    runtime = Magiv2Runtime()
+    review = CastReview(runtime, STUDIO_DATA_DIR / "cast_banks")
+
+    def detect_objects(image, _device):
+        return runtime.detect_objects(image)
+
+    detector = CachedMagiv2DetectorAdapter(
+        detect_fn=detect_objects if not runtime.unavailable_reason() else None,
+    )
     CastApi(
+        detector=detector,
+        bank_store=review,
+        review=review,
         analysis_cache_bytes=_env_int("LAN_CAST_ANALYSIS_CACHE_BYTES", 256 * 1024 * 1024),
         max_decoded_pixels=_env_int("LAN_CAST_MAX_DECODED_PIXELS", 40_000_000),
         max_upload_bytes=_env_int("LAN_CAST_MAX_UPLOAD_BYTES", MAX_PAGE_BYTES),
@@ -148,7 +165,8 @@ def build() -> tuple[FastAPI, ComfyUISupervisor]:
     )
     draft_service.make_room = engine.make_room
 
-    flux3_engine = Flux3PddEngine(client)
+    flux3_client = ComfyUIClient(server_address=COMFY_DESKTOP_ADDRESS)
+    flux3_engine = Flux3PddEngine(flux3_client)
     mangalight = MangaLightService()
     depth = DepthShaderService()
 
@@ -188,6 +206,7 @@ def build() -> tuple[FastAPI, ComfyUISupervisor]:
             "resident": engine.resident,
             "estimate_mb": engine.estimate_mb,
             "unload": engine.unload,
+            "unload_idle": engine.unload_idle,
             "service": engine,
             # weights live in the ComfyUI child: the sweeper must not "unload"
             # this engine (it would wipe ComfyUI's whole warm cache)
@@ -198,24 +217,31 @@ def build() -> tuple[FastAPI, ComfyUISupervisor]:
         "run": flux3_engine.run, "parse": parse_flux3_params,
         "rebuild": lambda d: Flux3PddParams(**d),
         "resident": flux3_engine.resident, "estimate_mb": flux3_engine.estimate_mb,
-        "unload": flux3_engine.unload, "service": flux3_engine, "proxy": True,
+        "unload": flux3_engine.unload, "unload_idle": flux3_engine.unload_idle,
+        "service": flux3_engine, "proxy": True,
     }
     registry = EngineRegistry(engines, aux={
         "depth": {"resident": depth.resident, "estimate_mb": depth.estimate_mb,
                   "unload": depth.unload, "service": depth},
     })
-    # Enforced serialization: studio bypasses JobStore, so EVERY flux run
-    # (queued or studio) takes the registry exec lock here — this is what
-    # makes the shared engine/draft/MCV2 state safe. Do not assume, enforce.
-    # (Registry uses RLock, so JobStore's outer run_serialized re-enters.)
+    handoff = ComfyBackendHandoff(registry.exec_lock, {
+        "flux2klein": (client, engine.unload_idle),
+        "flux3pdd": (flux3_client, flux3_engine.unload_idle),
+    })
     dispatcher.register(
         PIPELINE_LEGACY_V0,
-        lambda img, p, prog, refs=None: registry.run_serialized(
-            engine.run, img, p, prog, refs=refs))
+        lambda img, p, prog, refs=None: handoff.run(
+            "flux2klein", engine.run, img, p, prog, refs=refs))
     dispatcher.register(
         PIPELINE_V1,
-        lambda img, p, prog, refs=None: registry.run_serialized(
-            run_pipeline_v1, engine, img, p, prog, refs=refs))
+        lambda img, p, prog, refs=None: handoff.run(
+            "flux2klein", run_pipeline_v1, engine, img, p, prog, refs=refs))
+
+    def run_flux3(image_bytes, params, progress, refs=None, *, cancel_check=None):
+        return handoff.run("flux3pdd", flux3_engine.run, image_bytes, params, progress,
+                           refs=refs, cancel_check=cancel_check)
+
+    engines["flux3pdd"]["run"] = run_flux3
     store = JobStore(registry=registry)
 
     parsers = {"mcv2enh": parse_mcv2enh_params, "flux2klein": parse_flux2_params,
@@ -230,7 +256,8 @@ def build() -> tuple[FastAPI, ComfyUISupervisor]:
     _mount_cast(app)
     # Studio drives the dispatcher, not the raw engine: run() resolves the
     # pipeline, resolve() powers the preflight; lifecycle stays on the engine
-    StudioApi(dispatcher, client).register(app)
+    StudioApi(dispatcher, client, flux3_backend_errors=flux3_engine.backend_errors,
+              flux3_run=run_flux3, flux3_client=flux3_client).register(app)
     return app, supervisor
 
 

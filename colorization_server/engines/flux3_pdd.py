@@ -40,6 +40,10 @@ NODE_PROMPT = "104"
 NODE_REFS = "136"
 NODE_PDD = "201"
 NODE_SEED = "204"
+# The workflow's loader nodes carry the exact weight filenames the desktop
+# backend must serve; availability is checked against its own /object_info
+# combos (see Flux3PddEngine.backend_errors).
+LOADER_NODES = ("101", "102", "103", "201")
 # The FLUX.3 PDD Loader's own list: jumps on its 128-step training grid.
 # 8 and 4 were trained; 2 is a quick composition preview with low detail.
 PDD_STEPS = ("8", "4", "2")
@@ -57,12 +61,15 @@ class Flux3PddParams:
     megapixels: float = MEGAPIXELS_DEFAULT
     prompt: str = ""
     steps: str | None = None  # None keeps the workflow's saved step count
+    seed: int | None = None   # None lets ComfyUI draw a fresh noise seed
 
     def errors(self):
         errors = [] if MEGAPIXELS_MIN <= self.megapixels <= MEGAPIXELS_MAX else [
             f"megapixels must be between {MEGAPIXELS_MIN} and {MEGAPIXELS_MAX}"]
         if self.steps is not None and self.steps not in PDD_STEPS:
             errors.append("steps must be one of " + ", ".join(PDD_STEPS))
+        if self.seed is not None and not 0 <= self.seed <= 10**14:
+            errors.append("seed must be within 0..10^14 (shipped random space)")
         return errors
 
 
@@ -102,7 +109,11 @@ class Flux3PddEngine:
         self._comfy.free_memory()
         self._last_generation_ts = None
 
-    def run(self, image_bytes, params, progress, refs=None):
+    def unload_idle(self):
+        self._comfy.free_idle_memory()
+        self._last_generation_ts = None
+
+    def run(self, image_bytes, params, progress, refs=None, *, cancel_check=None):
         errors = params.errors()
         if errors:
             raise ValueError("; ".join(errors))
@@ -119,7 +130,8 @@ class Flux3PddEngine:
         workflow[NODE_OUTPUT_SIZE]["inputs"]["megapixels"] = params.megapixels
         workflow[NODE_PROMPT]["inputs"]["text"] = params.prompt or (
             PROMPT_WITH_REFERENCE if refs else PROMPT_NO_REFERENCE)
-        workflow[NODE_SEED]["inputs"]["noise_seed"] = random.randint(0, 2**53 - 1)
+        workflow[NODE_SEED]["inputs"]["noise_seed"] = (params.seed if params.seed is not None
+                                                       else random.randint(0, 2**53 - 1))
         for index, ref in enumerate(refs or [], 1):
             if index > 3:
                 raise ValueError("at most three references are supported")
@@ -129,8 +141,42 @@ class Flux3PddEngine:
             workflow[NODE_REFS]["inputs"][f"images.image{index}"] = [node_id, 0]
         progress(0, 1, "queueing FLUX.3 PDD")
         prompt_id = self._comfy.queue_prompt(workflow)
-        output = self._comfy.wait_for_output(prompt_id, progress=progress)
+        output = self._comfy.wait_for_output(prompt_id, cancel_check=cancel_check, progress=progress)
         result = self._comfy.fetch_image(output)
         self._last_generation_ts = time.time()
-        return {"engine": "flux3pdd", "steps": int(steps), "refs": len(refs or []),
+        return {"engine": "flux3pdd", "steps": int(steps),
+                "megapixels": params.megapixels,
+                "seed": int(workflow[NODE_SEED]["inputs"]["noise_seed"]),
+                "refs": len(refs or []),
                 "seconds": round(time.time() - started, 1)}, result
+
+    def backend_errors(self) -> list[str]:
+        """Availability of the FLUX.3 PDD stack on this engine's backend:
+        reachable, PDD loader node installed, every workflow weight served.
+        Empty list = ready. Only FLUX.3 selections are probed, so a missing
+        desktop stack never blocks a FLUX.2 run."""
+        address = self._comfy.server_address
+        if not self._comfy.is_healthy(timeout=3):
+            return [f"FLUX.3 backend unreachable — ComfyUI Desktop is not responding "
+                    f"at {address}; start it (it serves the FLUX.3 weights) and retry"]
+        errors = []
+        workflow = json.loads(self._workflow.read_text(encoding="utf-8"))
+        for node_id in LOADER_NODES:
+            node = workflow[node_id]
+            class_type = node["class_type"]
+            key = next(k for k in node["inputs"] if k.endswith("_name"))
+            filename = node["inputs"][key]
+            info = self._comfy.object_info(class_type)
+            if info is None:
+                errors.append(
+                    f"FLUX.3 node '{class_type}' is not installed on ComfyUI Desktop "
+                    f"at {address} — the PDD custom node pack is missing or ComfyUI "
+                    "needs a restart")
+                continue
+            choices = (info.get("input", {}).get("required", {}).get(key) or [None])[0]
+            if not isinstance(choices, list) or filename not in choices:
+                errors.append(
+                    f"FLUX.3 weight '{filename}' ({class_type}.{key}) is not available "
+                    f"on ComfyUI Desktop at {address} — copy the file into the matching "
+                    "model folder and refresh")
+        return errors

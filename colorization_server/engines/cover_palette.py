@@ -413,6 +413,11 @@ _HUE_WORDS = (
 _WARM_HUE = 75.0          # red and orange bands: dark and faint there means brown
 
 
+def describe_rgb(rgb: tuple[int, int, int], label: str) -> str:
+    lab = cv2.cvtColor(np.asarray([[rgb]], dtype=np.uint8), cv2.COLOR_RGB2LAB)[0, 0]
+    return _describe(lab, label)
+
+
 def _describe(lab, label: str) -> str:
     """Colour words for the prompt: hue band, qualified by lightness and chroma."""
     lightness = lab[0]

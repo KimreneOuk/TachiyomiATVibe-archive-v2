@@ -2,6 +2,44 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pointerToNormalized, displayRadius, dotToDisplay, hitTestDot } from '../src/components/cast/hint_overlay_math.js';
+import { resolveCastGuidance, groupBoxesByCharacter } from '../src/components/studio/cast_guidance.js';
+
+test('groupBoxesByCharacter keeps named characters apart and folds the rest into Other', () => {
+  const boxes = [
+    { id: 1, bbox: [0, 0, 10, 10], character_id: 'b', name: 'Mina', group_id: 'cast:b' },
+    { id: 2, bbox: [0, 0, 10, 10], character_id: null, name: null, group_id: 1 },
+    { id: 3, bbox: [0, 0, 10, 10], character_id: 'a', name: 'Aki', group_id: 'cast:a' },
+    { id: 4, bbox: [0, 0, 10, 10], character_id: 'b', name: 'Mina', group_id: 'cast:b' },
+    { id: 5, bbox: [0, 0, 10, 10], character_id: 'x', name: null, group_id: 'cast:x' },
+    { id: 6, bbox: [0, 0, 10, 10], character_id: null, name: null, group_id: 2 },
+  ];
+  const groups = groupBoxesByCharacter(boxes);
+  assert.deepEqual(groups.map((group) => [group.id, group.name, group.boxes.map((box) => box.id)]), [
+    ['b', 'Mina', [1, 4]], ['a', 'Aki', [3]], ['x', 'Unknown character', [5]], [null, 'Other', [2, 6]],
+  ]);
+  assert.equal(new Set(groups.map((group) => group.color)).size, 4);
+  assert.deepEqual(groupBoxesByCharacter([]), []);
+});
+
+test('cast prompt uses corrected boxes and skips conflicting locations', () => {
+  const analysis = { width: 300, height: 200, detections: [
+    { id: 1, bbox: [0, 60, 20, 20], character_id: 'a' },
+    { id: 2, bbox: [30, 60, 20, 20], character_id: 'b' },
+    { id: 3, bbox: [100, 0, 10, 10], character_id: 'a' },
+  ] };
+  const characters = [
+    { id: 'a', swatches: [{ label: 'hair', description: 'blue' }] },
+    { id: 'b', swatches: [{ label: 'hair', description: 'orange' }] },
+  ];
+  const edits = {
+    '100,0,10,10': { excluded: true },
+    'M-1': { id: 'M-1', manual: true, bbox: [250, 60, 20, 20], character_id: 'b' },
+  };
+  const guidance = resolveCastGuidance(analysis, characters, edits);
+  assert.deepEqual(guidance.boxes, [{ character_id: 'b', bbox: [250, 60, 20, 20] }]);
+  assert.match(guidance.text, /middle right.*orange hair/);
+  assert.doesNotMatch(guidance.text, /blue/);
+});
 
 const RECT = { left: 100, top: 50, width: 400, height: 200 };
 

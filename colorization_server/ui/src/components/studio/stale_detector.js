@@ -1,4 +1,5 @@
 import { readAppliedVariant } from './restoration_variant.js';
+import { STOCK_PROMPTS } from './config_tabs.js';
 
 // Stale detection: sidebar parameters vs the recorded run snapshot,
 // with verification disclosure for unverified fingerprints/references.
@@ -21,54 +22,105 @@ export function computeStaleDetection({ selectedGalleryItem, sidebarSettings }) 
   }
 
   const diffs = [];
+  const submittedIsFlux3 = submitted.engine === 'flux3pdd' || submitted.pipeline === 'flux3pdd' || runSnapshot?.pipeline === 'flux3pdd';
+  const sidebarIsFlux3 = sidebarSettings.selectedEngine === 'flux3pdd' || sidebarSettings.pipeline === 'flux3pdd';
 
-  // Prompt
-  if (
-    sidebarSettings.prompt !== undefined &&
-    submitted.prompt !== undefined &&
-    sidebarSettings.prompt.trim() !== String(submitted.prompt).trim()
-  ) {
-    diffs.push('Prompt text modified');
+  // Run reference usage check (needed for auto_ref default prompt verification too)
+  const runRefsSha = runSnapshot?.refs_sha256;
+  const hasRunRefsRecord = Array.isArray(runRefsSha);
+  const runUsedRef = hasRunRefsRecord
+    ? runRefsSha.length > 0
+    : Boolean(runSnapshot?.fingerprints?.refs_used);
+
+  // Prompt (supports FLUX.3 per-page auto-chain default switching when unmodified)
+  if (sidebarSettings.prompt !== undefined && submitted.prompt !== undefined) {
+    const stockPrompts = sidebarSettings.stockPrompts || STOCK_PROMPTS;
+    const isUnmodifiedAutoChainFlux3 =
+      submittedIsFlux3 &&
+      sidebarIsFlux3 &&
+      sidebarSettings.promptDirty === false &&
+      Boolean(sidebarSettings.autoRef) &&
+      Boolean(submitted.auto_ref ?? submitted.autoRef) &&
+      (submitted.prompt_is_default === true ||
+        String(submitted.prompt).trim() === stockPrompts.flux3_no_ref.trim() ||
+        String(submitted.prompt).trim() === stockPrompts.flux3_with_ref.trim());
+    if (isUnmodifiedAutoChainFlux3) {
+      const expectedPerPageStock = runUsedRef ? stockPrompts.flux3_with_ref : stockPrompts.flux3_no_ref;
+      if (String(submitted.prompt).trim() !== String(expectedPerPageStock).trim()) {
+        diffs.push('Prompt text modified');
+      }
+    } else if (sidebarSettings.prompt.trim() !== String(submitted.prompt).trim()) {
+      diffs.push('Prompt text modified');
+    }
   }
 
-  // Steps
-  if (
-    sidebarSettings.steps !== undefined &&
-    submitted.steps !== undefined &&
-    Number(sidebarSettings.steps) !== Number(submitted.steps)
-  ) {
-    diffs.push(`Steps changed: ${submitted.steps} → ${sidebarSettings.steps}`);
-  }
+  // Steps & Resolution (model-family aware)
+  if (submittedIsFlux3 && sidebarIsFlux3) {
+    const submittedF3Steps = submitted.f3_steps ?? submitted.steps;
+    if (
+      sidebarSettings.f3Steps !== undefined &&
+      submittedF3Steps !== undefined &&
+      submittedF3Steps !== null &&
+      String(sidebarSettings.f3Steps) !== String(submittedF3Steps)
+    ) {
+      diffs.push(`PDD steps changed: ${submittedF3Steps} → ${sidebarSettings.f3Steps}`);
+    }
+    const currentF3Mp = sidebarSettings.f3Megapixels;
+    if (
+      currentF3Mp !== undefined &&
+      currentF3Mp !== null &&
+      submitted.megapixels !== undefined &&
+      submitted.megapixels !== null &&
+      Number(currentF3Mp).toFixed(2) !== Number(submitted.megapixels).toFixed(2)
+    ) {
+      diffs.push(`Resolution changed: ${Number(submitted.megapixels).toFixed(2)} MP → ${Number(currentF3Mp).toFixed(2)} MP`);
+    }
+  } else if (!submittedIsFlux3 && !sidebarIsFlux3) {
+    // FLUX.2 Steps
+    if (
+      sidebarSettings.steps !== undefined &&
+      submitted.steps !== undefined &&
+      Number(sidebarSettings.steps) !== Number(submitted.steps)
+    ) {
+      diffs.push(`Steps changed: ${submitted.steps} → ${sidebarSettings.steps}`);
+    }
 
-  // CFG
-  if (
-    sidebarSettings.cfg !== undefined &&
-    submitted.cfg !== undefined &&
-    Number(sidebarSettings.cfg).toFixed(2) !== Number(submitted.cfg).toFixed(2)
-  ) {
-    diffs.push(`CFG changed: ${submitted.cfg} → ${sidebarSettings.cfg}`);
-  }
+    // FLUX.2 CFG
+    if (
+      sidebarSettings.cfg !== undefined &&
+      submitted.cfg !== undefined &&
+      Number(sidebarSettings.cfg).toFixed(2) !== Number(submitted.cfg).toFixed(2)
+    ) {
+      diffs.push(`CFG changed: ${submitted.cfg} → ${sidebarSettings.cfg}`);
+    }
 
-  // Megapixels
-  if (
-    sidebarSettings.megapixels !== undefined &&
-    submitted.megapixels !== undefined &&
-    Number(sidebarSettings.megapixels).toFixed(1) !== Number(submitted.megapixels).toFixed(1)
-  ) {
-    diffs.push(`Resolution changed: ${submitted.megapixels} MP → ${sidebarSettings.megapixels} MP`);
-  }
+    // FLUX.2 Megapixels
+    if (
+      sidebarSettings.megapixels !== undefined &&
+      submitted.megapixels !== undefined &&
+      Number(sidebarSettings.megapixels).toFixed(1) !== Number(submitted.megapixels).toFixed(1)
+    ) {
+      diffs.push(`Resolution changed: ${submitted.megapixels} MP → ${sidebarSettings.megapixels} MP`);
+    }
 
-  // Pipeline
-  if (
+    // FLUX.2 Pipeline
+    if (
+      sidebarSettings.pipeline !== undefined &&
+      submitted.pipeline !== undefined &&
+      sidebarSettings.pipeline !== submitted.pipeline
+    ) {
+      diffs.push(`Pipeline changed: ${submitted.pipeline} → ${sidebarSettings.pipeline}`);
+    }
+  } else if (
     sidebarSettings.pipeline !== undefined &&
     submitted.pipeline !== undefined &&
     sidebarSettings.pipeline !== submitted.pipeline
   ) {
+    // Cross-family switch (e.g. FLUX.2 run vs FLUX.3 sidebar or vice versa)
     diffs.push(`Pipeline changed: ${submitted.pipeline} → ${sidebarSettings.pipeline}`);
   }
 
-  // Engine/encoder: the server records params.engine/params.encoder while the
-  // sidebar keeps selectedEngine/selectedEncoder ids.
+  // Engine / Quantization / Encoder
   if (
     sidebarSettings.selectedEngine !== undefined &&
     submitted.engine !== undefined &&
@@ -77,6 +129,15 @@ export function computeStaleDetection({ selectedGalleryItem, sidebarSettings }) 
     diffs.push(`FLUX engine changed: ${submitted.engine} → ${sidebarSettings.selectedEngine}`);
   }
   if (
+    sidebarSettings.quantization !== undefined &&
+    submitted.quantization !== undefined &&
+    String(sidebarSettings.quantization) !== String(submitted.quantization)
+  ) {
+    diffs.push(`Quantization changed: ${submitted.quantization} → ${sidebarSettings.quantization}`);
+  }
+  if (
+    !submittedIsFlux3 &&
+    !sidebarIsFlux3 &&
     sidebarSettings.selectedEncoder !== undefined &&
     submitted.encoder !== undefined &&
     sidebarSettings.selectedEncoder !== submitted.encoder
@@ -84,7 +145,7 @@ export function computeStaleDetection({ selectedGalleryItem, sidebarSettings }) 
     diffs.push(`Text encoder changed: ${submitted.encoder} → ${sidebarSettings.selectedEncoder}`);
   }
 
-  // V2 sampling: compared only when the run actually recorded v2 fields -
+  // V2 sampling (FLUX.2 only): compared only when the run actually recorded v2 fields -
   // studio unprefixed names are authoritative; empty/None counts as absent,
   // so absence never creates a comparison (legacy v0 runs carry null keys).
   const pickSubmitted = (primary, alias) => {
@@ -98,7 +159,7 @@ export function computeStaleDetection({ selectedGalleryItem, sidebarSettings }) 
   };
   const submittedHasV2 = submittedV2.evaluations !== undefined ||
     submittedV2.strength !== undefined || submittedV2.draft_chroma !== undefined;
-  if (submittedHasV2) {
+  if (!submittedIsFlux3 && !sidebarIsFlux3 && submittedHasV2) {
     const v2 = sidebarSettings.v2Spec || null;
     if (!v2 || typeof v2.strength !== 'string' || v2.strength === '') {
       diffs.push('V2 sampling removed or no longer complete');
@@ -127,67 +188,69 @@ export function computeStaleDetection({ selectedGalleryItem, sidebarSettings }) 
     }
   }
 
-  // Draft refine
-  if (
-    sidebarSettings.draftRefine !== undefined &&
-    submitted.draft_refine !== undefined &&
-    Boolean(sidebarSettings.draftRefine) !== Boolean(submitted.draft_refine)
-  ) {
-    diffs.push(`Draft refine ${sidebarSettings.draftRefine ? 'enabled' : 'disabled'}`);
-  }
+  if (!submittedIsFlux3 && !sidebarIsFlux3) {
+    // Draft refine
+    if (
+      sidebarSettings.draftRefine !== undefined &&
+      submitted.draft_refine !== undefined &&
+      Boolean(sidebarSettings.draftRefine) !== Boolean(submitted.draft_refine)
+    ) {
+      diffs.push(`Draft refine ${sidebarSettings.draftRefine ? 'enabled' : 'disabled'}`);
+    }
 
-  // Draft source
-  if (
-    sidebarSettings.draftSource !== undefined &&
-    submitted.draft_source !== undefined &&
-    sidebarSettings.draftSource !== submitted.draft_source
-  ) {
-    diffs.push(`Draft source changed: ${submitted.draft_source} → ${sidebarSettings.draftSource}`);
-  }
+    // Draft source
+    if (
+      sidebarSettings.draftSource !== undefined &&
+      submitted.draft_source !== undefined &&
+      sidebarSettings.draftSource !== submitted.draft_source
+    ) {
+      diffs.push(`Draft source changed: ${submitted.draft_source} → ${sidebarSettings.draftSource}`);
+    }
 
-  // Draft style
-  if (
-    sidebarSettings.draftStyle !== undefined &&
-    submitted.draft_style !== undefined &&
-    sidebarSettings.draftStyle !== submitted.draft_style
-  ) {
-    diffs.push(`Draft style changed: ${submitted.draft_style} → ${sidebarSettings.draftStyle}`);
-  }
+    // Draft style
+    if (
+      sidebarSettings.draftStyle !== undefined &&
+      submitted.draft_style !== undefined &&
+      sidebarSettings.draftStyle !== submitted.draft_style
+    ) {
+      diffs.push(`Draft style changed: ${submitted.draft_style} → ${sidebarSettings.draftStyle}`);
+    }
 
-  // Palette extraction (server records palette_mode on every vars() snapshot;
-  // older runs without the key are never compared — absence is not evidence).
-  if (
-    sidebarSettings.paletteMode !== undefined &&
-    submitted.palette_mode !== undefined &&
-    String(sidebarSettings.paletteMode) !== String(submitted.palette_mode)
-  ) {
-    diffs.push(`Palette extraction changed: ${submitted.palette_mode} → ${sidebarSettings.paletteMode}`);
-  }
+    // Palette extraction (server records palette_mode on every vars() snapshot;
+    // older runs without the key are never compared — absence is not evidence).
+    if (
+      sidebarSettings.paletteMode !== undefined &&
+      submitted.palette_mode !== undefined &&
+      String(sidebarSettings.paletteMode) !== String(submitted.palette_mode)
+    ) {
+      diffs.push(`Palette extraction changed: ${submitted.palette_mode} → ${sidebarSettings.paletteMode}`);
+    }
 
-  // Native reference conditioning
-  if (
-    sidebarSettings.nativeReference !== undefined &&
-    submitted.native_reference !== undefined &&
-    Boolean(sidebarSettings.nativeReference) !== Boolean(submitted.native_reference)
-  ) {
-    diffs.push(`Native reference conditioning ${sidebarSettings.nativeReference ? 'enabled' : 'disabled'}`);
-  }
+    // Native reference conditioning
+    if (
+      sidebarSettings.nativeReference !== undefined &&
+      submitted.native_reference !== undefined &&
+      Boolean(sidebarSettings.nativeReference) !== Boolean(submitted.native_reference)
+    ) {
+      diffs.push(`Native reference conditioning ${sidebarSettings.nativeReference ? 'enabled' : 'disabled'}`);
+    }
 
-  // Panel mode
-  if (
-    sidebarSettings.panelMode !== undefined &&
-    submitted.panel_mode !== undefined &&
-    Boolean(sidebarSettings.panelMode) !== Boolean(submitted.panel_mode)) {
-    diffs.push(`Panel mode ${sidebarSettings.panelMode ? 'enabled' : 'disabled'}`);
-  }
+    // Panel mode
+    if (
+      sidebarSettings.panelMode !== undefined &&
+      submitted.panel_mode !== undefined &&
+      Boolean(sidebarSettings.panelMode) !== Boolean(submitted.panel_mode)) {
+      diffs.push(`Panel mode ${sidebarSettings.panelMode ? 'enabled' : 'disabled'}`);
+    }
 
-  // Panel upscale
-  if (
-    sidebarSettings.panelUpscale !== undefined &&
-    submitted.panel_upscale !== undefined &&
-    Boolean(sidebarSettings.panelUpscale) !== Boolean(submitted.panel_upscale)
-  ) {
-    diffs.push(`Panel upscale ${sidebarSettings.panelUpscale ? 'enabled' : 'disabled'}`);
+    // Panel upscale
+    if (
+      sidebarSettings.panelUpscale !== undefined &&
+      submitted.panel_upscale !== undefined &&
+      Boolean(sidebarSettings.panelUpscale) !== Boolean(submitted.panel_upscale)
+    ) {
+      diffs.push(`Panel upscale ${sidebarSettings.panelUpscale ? 'enabled' : 'disabled'}`);
+    }
   }
 
   // Input page digest comparison (if both editor and run hash are available)
@@ -252,11 +315,6 @@ export function computeStaleDetection({ selectedGalleryItem, sidebarSettings }) 
   }
 
   // 2. Reference Consumption checks (inspecting actual snapshot refs_sha256 and fingerprints)
-  const runRefsSha = runSnapshot?.refs_sha256;
-  const hasRunRefsRecord = Array.isArray(runRefsSha);
-  const runUsedRef = hasRunRefsRecord
-    ? runRefsSha.length > 0
-    : Boolean(runSnapshot?.fingerprints?.refs_used);
   const runRefHash = hasRunRefsRecord && runRefsSha.length > 0 ? runRefsSha[0] : '';
 
   const isAutoChainActive = currentAutoRef && (hasSubmittedAutoRef ? submittedAutoRef : true);
@@ -322,15 +380,19 @@ export function computeStaleDetection({ selectedGalleryItem, sidebarSettings }) 
   // v2 selected on both sides but the run recorded no sampling fields at all:
   // identity unverifiable — unknown, never a clean claim.
   const unknownSampling = Boolean(
+    !submittedIsFlux3 &&
+    !sidebarIsFlux3 &&
     submitted.pipeline === 'pipeline_v2' &&
     sidebarSettings.pipeline === 'pipeline_v2' &&
     !submittedHasV2
   );
 
   const submittedPipeline = submitted.pipeline ?? runSnapshot?.pipeline;
-  const compareRestoration = sidebarSettings.pipeline === 'pipeline_v1'
-    && submittedPipeline === 'pipeline_v1'
-    && sidebarSettings.restorationVariant !== undefined;
+  const compareRestoration = !submittedIsFlux3 &&
+    !sidebarIsFlux3 &&
+    sidebarSettings.pipeline === 'pipeline_v1' &&
+    submittedPipeline === 'pipeline_v1' &&
+    sidebarSettings.restorationVariant !== undefined;
   let unknownRestoration = false;
   if (compareRestoration) {
     const normalize = (value) => (value === undefined || value === null
@@ -381,8 +443,10 @@ const pickField = (source, primary, alias) => {
 
 const DIFF_FIELDS = [
   ['pipeline', null, 'Pipeline'],
+  ['quantization', null, 'Quantization'],
   ['prompt', null, 'Prompt'],
   ['steps', null, 'Steps'],
+  ['f3_steps', 'f3Steps', 'PDD steps'],
   ['cfg', null, 'CFG'],
   ['megapixels', null, 'Resolution'],
   ['seed', null, 'Seed'],

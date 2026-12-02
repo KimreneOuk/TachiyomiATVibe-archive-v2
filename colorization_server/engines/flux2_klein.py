@@ -326,6 +326,10 @@ class Flux2KleinEngine:
         # After a free the cache state is unknown: warmth must not be presumed.
         self._last_generation_ts = None
 
+    def unload_idle(self):
+        self._comfy.free_idle_memory()
+        self._last_generation_ts = None
+
     def make_room(self, need_bytes: int) -> str | None:
         """Offload ComfyUI's models when the GPU has less than ``need_bytes`` free
         for work that runs in this process (palette, MCV2 draft)."""
