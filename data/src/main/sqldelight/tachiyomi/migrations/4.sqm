@@ -1,4 +1,4 @@
-CREATE TABLE manga_last_visited(
+CREATE TABLE IF NOT EXISTS manga_last_visited(
     manga_id INTEGER NOT NULL PRIMARY KEY,
     chapter_id INTEGER NOT NULL,
     last_visited_page INTEGER NOT NULL,
@@ -7,4 +7,4 @@ CREATE TABLE manga_last_visited(
     ON DELETE CASCADE
 );
 
-CREATE INDEX manga_last_visited_visited_at_index ON manga_last_visited(visited_at);
+CREATE INDEX IF NOT EXISTS manga_last_visited_visited_at_index ON manga_last_visited(visited_at);
