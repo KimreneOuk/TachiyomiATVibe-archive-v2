@@ -136,6 +136,24 @@ class InpaintStampDecisionTest {
             neuralModel = NeuralInpaintModel.AOT_GAN,
             neuralAvailable = true,
         ) shouldBe "BALANCE:AOT_LITERT"
+        InpaintingMode.QUALITY.stampName(
+            neuralModel = NeuralInpaintModel.HAYAI_NANO,
+            neuralAvailable = true,
+        ) shouldBe "QUALITY:HAYAI_ONNX"
+        assertFalse(
+            eu.kanade.translation.engines.inpainting.InpaintStampDecision.stampNeedsReinpaint(
+                existingStamp = "QUALITY:HAYAI_ONNX",
+                desiredMode = InpaintingMode.QUALITY,
+                desiredModel = NeuralInpaintModel.HAYAI_NANO,
+            ),
+        )
+        assertTrue(
+            eu.kanade.translation.engines.inpainting.InpaintStampDecision.stampNeedsReinpaint(
+                existingStamp = "QUALITY:HAYAI_ONNX",
+                desiredMode = InpaintingMode.QUALITY,
+                desiredModel = NeuralInpaintModel.LAMA_LITERT_GPU,
+            ),
+        )
     }
 
     @Test

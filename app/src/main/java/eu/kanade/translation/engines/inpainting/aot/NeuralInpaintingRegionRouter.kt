@@ -7,10 +7,6 @@ import eu.kanade.translation.engines.inpainting.InpaintPixelOps
 import eu.kanade.translation.engines.inpainting.InpaintingMode
 import eu.kanade.translation.engines.inpainting.RegionBackend
 import eu.kanade.translation.engines.inpainting.RegionDispatch
-import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator.Companion.PADDLE_BOX_THRESH
-import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator.Companion.PADDLE_CROP_PAD
-import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator.Companion.PADDLE_THRESH
-import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator.Companion.PADDLE_UNCLIP_RATIO
 import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator.Companion.REPORT_AOT_CONTEXT
 import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator.Companion.REPORT_FREE_TEXT_DILATE
 import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator.Companion.REPORT_FREE_TEXT_FEATHER
@@ -25,8 +21,8 @@ import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 
 /**
- * Region routing stage: bubble vs free-text split, Paddle line refinement,
- * and the free-text execution routes (LiteRT delegate / ONNX / classical).
+ * Region routing stage: bubble vs free-text split, Distill stroke/halo
+ * masking, and the free-text execution routes (delegate / ONNX / classical).
  */
 
 internal fun NeuralInpaintingCoordinator.runInpaintRegions(
@@ -80,32 +76,24 @@ internal fun NeuralInpaintingCoordinator.runInpaintRegions(
         }
     }
 
-    var paddleLinesTotal = 0
-    var paddleFallback = 0
-    val rawFreeTextGroups: List<List<IntArray>> = if (paddleDetector != null && freeTextDetectorBoxes.isNotEmpty()) {
-        val refined = refineFreeTextGroups(image, freeTextDetectorBoxes)
-        paddleLinesTotal = refined.paddleLineCount
-        paddleFallback = refined.fallbackCount
-        refined.groups
+    val distilledMask = if (freeTextDetectorBoxes.isNotEmpty()) {
+        freeTextMaskProvider?.invoke(result, freeTextDetectorBoxes)
     } else {
-        freeTextDetectorBoxes.map { listOf(it.copyOf()) }
+        null
     }
-
-    val freeTextGroups = InpaintBoxGeometry.clusterFreeTextGroups(rawFreeTextGroups, REPORT_AOT_CONTEXT)
+    val effectiveFreeTextMask = distilledMask
+        ?: if (freeTextDetectorBoxes.isNotEmpty()) {
+            buildFallbackFreeTextMask(freeTextDetectorBoxes, result.width, result.height)
+        } else {
+            null
+        }
 
     logcat(LogPriority.INFO) {
-        "[inpaint] pipeline=investigation_report bubbleText=${bubbleTextBoxes.size} " +
-            "freeDets=${freeTextDetectorBoxes.size} rawGroups=${rawFreeTextGroups.size} clusteredGroups=${freeTextGroups.size} " +
+        "[inpaint] pipeline=distill_free_text bubbleText=${bubbleTextBoxes.size} " +
+            "freeDets=${freeTextDetectorBoxes.size} distillMask=${distilledMask != null} " +
             "dispatch=$dispatch fixed=${fixedSess != null} qnn=${fixedQnnSession != null} nnapi=${fixedNnapiSession != null} " +
             "dynamic=${dynamicSess != null} model=$neuralModel bubbleDelegate=${bubbleNeuralFill != null} " +
             "freeTextDelegate=${freeTextNeuralFill != null}"
-    }
-    if (paddleDetector != null && freeTextDetectorBoxes.isNotEmpty()) {
-        logcat(LogPriority.INFO) {
-            "[inpaint] report_paddle detectorText=${freeTextDetectorBoxes.size} paddleLines=$paddleLinesTotal " +
-                "fallback=$paddleFallback linePad=$REPORT_FREE_TEXT_PAD lineDilate=$REPORT_FREE_TEXT_DILATE " +
-                "aotContext=$REPORT_AOT_CONTEXT thresh=$PADDLE_THRESH boxThresh=$PADDLE_BOX_THRESH unclip=$PADDLE_UNCLIP_RATIO cropPad=$PADDLE_CROP_PAD"
-        }
     }
 
     result = inpaintReportBubbles(result, bubbleTextBoxes, blocks, dispatch)
@@ -117,12 +105,11 @@ internal fun NeuralInpaintingCoordinator.runInpaintRegions(
         onnxInitialized = isInitialized(),
     )
 
-    if (freeTextRoute == FreeTextRoute.NEURAL_DELEGATE) {
-        // Batch all free-text boxes across groups so LiteRT Manga LaMa clusters
-        // nearby text into a single 512x512 patch and executes in one forward pass.
-        val delegate = requireNotNull(freeTextNeuralFill)
-        val allBoxes = freeTextGroups.flatten().distinctBy { "${it[0]},${it[1]},${it[2]},${it[3]}" }
-        if (allBoxes.isNotEmpty()) {
+    activeFreeTextMask = effectiveFreeTextMask
+    try {
+        if (freeTextRoute == FreeTextRoute.NEURAL_DELEGATE && freeTextDetectorBoxes.isNotEmpty()) {
+            val delegate = requireNotNull(freeTextNeuralFill)
+            val allBoxes = freeTextDetectorBoxes.distinctBy { "${it[0]},${it[1]},${it[2]},${it[3]}" }
             val filled = try {
                 delegate(result, allBoxes)
             } catch (e: Exception) {
@@ -133,134 +120,97 @@ internal fun NeuralInpaintingCoordinator.runInpaintRegions(
             if (filled != null) {
                 result = filled
                 lastAcceptedRoute = "free_text_delegate"
-            } else {
-                for (group in freeTextGroups) {
-                    result = inpaintReportFreeTextFast(result, group, reason = "neural_delegate_failed")
-                }
+            } else if (effectiveFreeTextMask != null) {
+                result = inpaintMaskedFreeTextFast(result, effectiveFreeTextMask, reason = "neural_delegate_failed")
             }
-        }
-    } else {
-        for (group in freeTextGroups) {
-            if (group.isEmpty()) continue
+        } else if (freeTextDetectorBoxes.isNotEmpty()) {
             when (freeTextRoute) {
-                FreeTextRoute.NEURAL_ONNX -> result = inpaintReportFreeTextNeural(result, group)
-                FreeTextRoute.CLASSICAL -> result = inpaintReportFreeTextFast(
-                    result,
-                    group,
-                    reason = if (!dispatchNeuralFreeText) "fast_mode" else "no_neural_session",
-                )
+                FreeTextRoute.NEURAL_ONNX -> {
+                    val freeTextGroups = InpaintBoxGeometry.clusterFreeTextGroups(
+                        freeTextDetectorBoxes.map { listOf(it.copyOf()) },
+                        REPORT_AOT_CONTEXT,
+                    )
+                    for (group in freeTextGroups) {
+                        if (group.isNotEmpty()) result = inpaintReportFreeTextNeural(result, group)
+                    }
+                }
+                FreeTextRoute.CLASSICAL -> if (effectiveFreeTextMask != null) {
+                    result = inpaintMaskedFreeTextFast(
+                        result,
+                        effectiveFreeTextMask,
+                        reason = if (!dispatchNeuralFreeText) "fast_mode" else "no_neural_session",
+                    )
+                }
                 else -> Unit
             }
         }
+    } finally {
+        activeFreeTextMask = null
     }
 
     return result
 }
 
-private data class RefinedFreeTextGroups(
-    val groups: List<List<IntArray>>,
-    val paddleLineCount: Int,
-    val fallbackCount: Int,
-)
-
-private fun NeuralInpaintingCoordinator.refineFreeTextGroups(
-    image: Bitmap,
+private fun buildFallbackFreeTextMask(
     detectorBoxes: List<IntArray>,
-): RefinedFreeTextGroups {
-    val w = image.width
-    val h = image.height
-    val paddleDetector = this.paddleDetector ?: return RefinedFreeTextGroups(detectorBoxes.map { listOf(it.copyOf()) }, 0, detectorBoxes.size)
-    val groups = ArrayList<List<IntArray>>(detectorBoxes.size)
-    var paddleLineCount = 0
-    var fallbackCount = 0
-    for (det in detectorBoxes) {
+    width: Int,
+    height: Int,
+): ByteArray? {
+    val realistic = detectorBoxes.filter { det ->
+        if (det.size < 4) return@filter false
         val detW = det[2] - det[0]
         val detH = det[3] - det[1]
-        // Skip giant candidate boxes: manga free text is never a massive 2D square
-        if (detW > 400 && detH > 400) {
-            logcat(LogPriority.WARN) {
-                "[inpaint] skipping oversized 2D detector box: [${det[0]},${det[1]},${det[2]},${det[3]}] (${detW}x$detH)"
-            }
-            continue
-        }
-        val cx1 = (det[0] - PADDLE_CROP_PAD).coerceIn(0, w)
-        val cy1 = (det[1] - PADDLE_CROP_PAD).coerceIn(0, h)
-        val cx2 = (det[2] + PADDLE_CROP_PAD).coerceIn(0, w)
-        val cy2 = (det[3] + PADDLE_CROP_PAD).coerceIn(0, h)
-        if (cx2 <= cx1 || cy2 <= cy1) continue
-
-        val crop = Bitmap.createBitmap(image, cx1, cy1, cx2 - cx1, cy2 - cy1)
-        val lines = try {
-            paddleDetector.detectLines(crop, thresh = PADDLE_THRESH, boxThresh = PADDLE_BOX_THRESH, unclipRatio = PADDLE_UNCLIP_RATIO)
-        } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "[inpaint] report Paddle DET failed on crop" }
-            emptyList()
-        } finally {
-            crop.recycle()
-        }
-
-        if (lines.isNotEmpty()) {
-            val group = ArrayList<IntArray>(lines.size)
-            for (line in lines) {
-                val b = line.bbox
-                if (b.size < 4) continue
-                val px1 = (cx1 + b[0]).coerceIn(0, w)
-                val py1 = (cy1 + b[1]).coerceIn(0, h)
-                val px2 = (cx1 + b[2]).coerceIn(0, w)
-                val py2 = (cy1 + b[3]).coerceIn(0, h)
-                if (px2 > px1 && py2 > py1) {
-                    group.add(intArrayOf(px1, py1, px2, py2))
-                    paddleLineCount++
-                }
-            }
-            if (group.isNotEmpty()) {
-                logcat(LogPriority.INFO) {
-                    "[inpaint] freeText refined det=[${det[0]},${det[1]},${det[2]},${det[3]}] into ${group.size} lines: " +
-                        group.joinToString { b -> "[${b[0]},${b[1]},${b[2]},${b[3]}]" }
-                }
-                groups.add(group)
-                continue
-            }
-        }
-
-        // Fallback when Paddle detected no text lines in this crop:
-        // Only accept fallback if the candidate box is realistic text size
-        if (detW <= 300 && detH <= 300 && (detW.toLong() * detH.toLong() <= (w.toLong() * h.toLong() * 0.04).toLong())) {
-            groups.add(listOf(det.copyOf()))
-            fallbackCount++
-        } else {
-            logcat(LogPriority.INFO) {
-                "[inpaint] skipping oversized fallback detector box without Paddle text lines: [${det[0]}, ${det[1]}, ${det[2]}, ${det[3]}] (${detW}x$detH)"
-            }
-        }
+        detW in 1..300 && detH in 1..300 &&
+            (detW.toLong() * detH <= (width.toLong() * height * 0.04).toLong())
     }
-    return RefinedFreeTextGroups(groups, paddleLineCount, fallbackCount)
+    if (realistic.isEmpty()) return null
+    val mask = BubbleMaskBuilder.buildFixedPillMask(
+        realistic,
+        width,
+        height,
+        REPORT_FREE_TEXT_PAD,
+        REPORT_FREE_TEXT_DILATE,
+    )
+    return mask.takeIf { m -> m.any { it != 0.toByte() } }
 }
 
-internal fun NeuralInpaintingCoordinator.inpaintReportFreeTextFast(
+internal fun NeuralInpaintingCoordinator.inpaintMaskedFreeTextFast(
     image: Bitmap,
-    boxes: List<IntArray>,
+    pageMask: ByteArray,
     reason: String = "neural_exhausted",
 ): Bitmap {
-    val bounds = InpaintBoxGeometry.paddedUnionBounds(boxes, image.width, image.height, REPORT_INPAINT_CONTEXT) ?: return image
-    val cropW = bounds[2] - bounds[0]
-    val cropH = bounds[3] - bounds[1]
-    if (cropW <= 0 || cropH <= 0) return image
-    val localBoxes = boxes.mapNotNull { InpaintBoxGeometry.localizeBox(it, bounds[0], bounds[1], cropW, cropH) }
-    val mask = BubbleMaskBuilder.buildFixedPillMask(localBoxes, cropW, cropH, REPORT_FREE_TEXT_PAD, REPORT_FREE_TEXT_DILATE)
-    if (mask.none { it != 0.toByte() }) return image
-    val original = IntArray(cropW * cropH)
-    image.getPixels(original, 0, cropW, bounds[0], bounds[1], cropW, cropH)
-    val work = original.copyOf()
-    val classicalBackend = OpenCvInpaintEngine.inpaintPixelsWithBackend(work, mask, cropW, cropH)
-    if (reason != "fast_mode" || classicalBackend == OpenCvInpaintEngine.Backend.PUSH_PULL_EMERGENCY) {
-        lastRunDegraded = true
-    }
-    val alpha = BubbleMaskBuilder.featherAlphaField(mask, cropW, cropH, REPORT_FREE_TEXT_FEATHER)
-    InpaintPixelOps.compositeInto(original, work, alpha, work)
-    image.setPixels(work, 0, cropW, bounds[0], bounds[1], cropW, cropH)
-    logcat(LogPriority.INFO) {
-        "[inpaint] route=${classicalBackend.routeLabel} reason=$reason crop=${cropW}x$cropH boxes=${boxes.size}"
+    val w = image.width
+    val h = image.height
+    if (w <= 0 || h <= 0 || pageMask.none { it != 0.toByte() }) return image
+    val clusters = InpaintBoxGeometry.componentClusters(pageMask, w, h, gap = REPORT_INPAINT_CONTEXT)
+    for (cluster in clusters) {
+        val bx1 = (cluster[0] - REPORT_INPAINT_CONTEXT).coerceIn(0, w)
+        val by1 = (cluster[1] - REPORT_INPAINT_CONTEXT).coerceIn(0, h)
+        val bx2 = (cluster[2] + REPORT_INPAINT_CONTEXT).coerceIn(0, w)
+        val by2 = (cluster[3] + REPORT_INPAINT_CONTEXT).coerceIn(0, h)
+        val cropW = bx2 - bx1
+        val cropH = by2 - by1
+        if (cropW <= 0 || cropH <= 0) continue
+
+        val localMask = ByteArray(cropW * cropH)
+        for (y in 0 until cropH) {
+            pageMask.copyInto(localMask, y * cropW, (by1 + y) * w + bx1, (by1 + y) * w + bx2)
+        }
+        if (localMask.none { it != 0.toByte() }) continue
+
+        val original = IntArray(cropW * cropH)
+        image.getPixels(original, 0, cropW, bx1, by1, cropW, cropH)
+        val work = original.copyOf()
+        val classicalBackend = OpenCvInpaintEngine.inpaintPixelsWithBackend(work, localMask, cropW, cropH)
+        if (reason != "fast_mode" || classicalBackend == OpenCvInpaintEngine.Backend.PUSH_PULL_EMERGENCY) {
+            lastRunDegraded = true
+        }
+        val alpha = BubbleMaskBuilder.featherAlphaField(localMask, cropW, cropH, REPORT_FREE_TEXT_FEATHER)
+        InpaintPixelOps.compositeInto(original, work, alpha, work)
+        image.setPixels(work, 0, cropW, bx1, by1, cropW, cropH)
+        logcat(LogPriority.INFO) {
+            "[inpaint] route=${classicalBackend.routeLabel} reason=$reason crop=${cropW}x$cropH"
+        }
     }
     return image
 }
@@ -270,8 +220,17 @@ internal fun NeuralInpaintingCoordinator.inpaintReportFreeTextNeural(image: Bitm
         ?: return image
     val side = crop[2] - crop[0]
     if (side <= 0 || crop[3] - crop[1] != side) return image
-    val localBoxes = boxes.mapNotNull { InpaintBoxGeometry.localizeBox(it, crop[0], crop[1], side, side) }
-    val maskBytes = BubbleMaskBuilder.buildFixedPillMask(localBoxes, side, side, REPORT_FREE_TEXT_PAD, REPORT_FREE_TEXT_DILATE)
+    val pageMask = activeFreeTextMask
+    val maskBytes = if (pageMask != null && pageMask.size == image.width * image.height) {
+        ByteArray(side * side).also { local ->
+            for (y in 0 until side) {
+                pageMask.copyInto(local, y * side, (crop[1] + y) * image.width + crop[0], (crop[1] + y) * image.width + crop[2])
+            }
+        }
+    } else {
+        val localBoxes = boxes.mapNotNull { InpaintBoxGeometry.localizeBox(it, crop[0], crop[1], side, side) }
+        BubbleMaskBuilder.buildFixedPillMask(localBoxes, side, side, REPORT_FREE_TEXT_PAD, REPORT_FREE_TEXT_DILATE)
+    }
     if (maskBytes.none { it != 0.toByte() }) return image
 
     var memoryFallbackReason: String? = null
@@ -285,7 +244,12 @@ internal fun NeuralInpaintingCoordinator.inpaintReportFreeTextNeural(image: Bitm
         onMemoryRejected = { reason -> memoryFallbackReason = reason },
     )
     if (candidate == null) {
-        return inpaintReportFreeTextFast(image, boxes, reason = memoryFallbackReason ?: "neural_exhausted")
+        val fallbackPageMask = pageMask ?: buildFallbackFreeTextMask(boxes, image.width, image.height)
+        return if (fallbackPageMask != null) {
+            inpaintMaskedFreeTextFast(image, fallbackPageMask, reason = memoryFallbackReason ?: "neural_exhausted")
+        } else {
+            image
+        }
     }
     compositeNeuralTile(image, candidate, maskBytes, crop, side)
     return image

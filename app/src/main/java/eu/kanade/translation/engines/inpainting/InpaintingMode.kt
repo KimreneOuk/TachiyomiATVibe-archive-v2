@@ -44,6 +44,7 @@ fun InpaintingMode.stampName(
         // NEW token so legacy ONNX-AOT "AOT" cache stamps no longer match and
         // those pages re-inpaint under the optimized model.
         NeuralInpaintModel.AOT_GAN -> "AOT_LITERT"
+        NeuralInpaintModel.HAYAI_NANO -> "HAYAI_ONNX"
     }
     val degradedTag = if (degraded || !neuralAvailable) InpaintingMode.DEGRADED_SUFFIX else ""
     return "$name:$modelTag$degradedTag"

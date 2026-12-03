@@ -42,6 +42,7 @@ internal fun NeuralInpaintingCoordinator.neuralFillSquare(
     val modelTag = when (neuralModel) {
         NeuralInpaintModel.LAMA_LITERT_GPU -> "lama_litert_gpu"
         NeuralInpaintModel.AOT_GAN -> "aot"
+        NeuralInpaintModel.HAYAI_NANO -> "hayai_onnx"
     }
     val memoryDecision = EngineMemoryBudget.neuralInpaintDecision(
         pageWidth = image.width,
@@ -236,7 +237,9 @@ internal fun NeuralInpaintingCoordinator.neuralSessionCount(): Int = when (neura
             (if (fixedQnnSession != null) 1 else 0) +
             (if (fixedNnapiSession != null && nnapiHealth.isHealthy()) 1 else 0) +
             (if (dynamicSession != null) 1 else 0)
-    NeuralInpaintModel.LAMA_LITERT_GPU -> 0
+    NeuralInpaintModel.LAMA_LITERT_GPU,
+    NeuralInpaintModel.HAYAI_NANO,
+    -> 0
 }
 
 internal fun NeuralInpaintingCoordinator.fixedBackendAttempt(

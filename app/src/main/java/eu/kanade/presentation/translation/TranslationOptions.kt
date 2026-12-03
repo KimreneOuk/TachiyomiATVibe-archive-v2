@@ -54,6 +54,7 @@ internal fun ocrModelOptions(): List<SelectorOption<OcrModel>> = listOf(
 internal fun neuralInpaintOptions(): List<SelectorOption<NeuralInpaintModel>> = listOf(
     SelectorOption(NeuralInpaintModel.LAMA_LITERT_GPU, "Manga LaMa", "LiteRT GPU Accelerated"),
     SelectorOption(NeuralInpaintModel.AOT_GAN, "AOT-GAN", "512px High Speed"),
+    SelectorOption(NeuralInpaintModel.HAYAI_NANO, "Hayai-Inpaint Nano", "512px CPU / Lightweight"),
 )
 
 /** Selectable colorization models — single source shared by reader sheet and settings screens. */

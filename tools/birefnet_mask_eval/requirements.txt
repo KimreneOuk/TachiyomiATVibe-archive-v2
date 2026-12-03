@@ -1,0 +1,15 @@
+# Dependencies for muscgab/manga-text-mask-birefnet
+torch>=2.9
+transformers==5.5.3
+safetensors
+numpy
+opencv-python-headless
+Pillow
+
+# Evaluation harness utilities
+huggingface_hub>=0.30
+psutil>=5.9
+
+# Optional: desktop ONNX baseline detector / Paddle det / bubble segmenter
+onnxruntime>=1.18
+pyclipper>=1.3

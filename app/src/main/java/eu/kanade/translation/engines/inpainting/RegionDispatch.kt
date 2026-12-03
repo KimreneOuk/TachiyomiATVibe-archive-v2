@@ -71,6 +71,7 @@ data class InpaintStampDecision(
                 "LAMA_LITERT" -> NeuralInpaintModel.LAMA_LITERT_GPU
                 // Optimized AOT via the shared LiteRT GPU runtime (FP16 asset).
                 "AOT_LITERT" -> NeuralInpaintModel.AOT_GAN
+                "HAYAI_ONNX" -> NeuralInpaintModel.HAYAI_NANO
                 // FAST stamps legitimately carry no model tag (classical run).
                 null -> if (mode == InpaintingMode.FAST) {
                     NeuralInpaintModel.AOT_GAN

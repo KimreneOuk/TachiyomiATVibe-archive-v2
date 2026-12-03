@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Manga Mask &amp; Inpaint Eval Studio</title>
+<style>
+  :root {
+    --bg: #0e1014;
+    --panel: #15181e;
+    --surface: #1b1f27;
+    --border: #2a303b;
+    --text: #e6e9ef;
+    --muted: #8b94a5;
+    --accent: #0ea5e9;
+    --coverage: #06b6d4;
+    --glyph: #f59e0b;
+    --distill: #10b981;
+    --baseline: #ec4899;
+    --danger: #ef4444;
+    --ok: #22c55e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    min-height: 48px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .title-group { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .title-group h1 { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+  .status-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  button:hover:not(:disabled) { background: #232833; border-color: #3a4252; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: #0284c7; border-color: #0ea5e9; color: #ffffff; }
+  button.primary:hover:not(:disabled) { background: #0369a1; }
+  .workspace { display: flex; flex: 1; min-height: 0; }
+  aside {
+    width: 272px;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow-y: auto;
+    flex-shrink: 0;
+  }
+  .section-label { font-size: 12px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
+  .divider { border-top: 1px solid var(--border); padding-top: 12px; }
+  .drop-zone {
+    border: 1px dashed #3b4354;
+    border-radius: 6px;
+    padding: 14px 10px;
+    text-align: center;
+    color: var(--muted);
+    cursor: pointer;
+    background: var(--surface);
+  }
+  .drop-zone.dragover { border-color: var(--accent); color: var(--text); }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+  .field label { color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; }
+  select, input[type="number"] {
+    width: 100%;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text);
+    margin-bottom: 6px;
+    cursor: pointer;
+  }
+  .box-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 180px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px;
+    background: var(--bg);
+  }
+  .box-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+  }
+  .box-item:hover { background: var(--surface); }
+  .box-remove { padding: 1px 6px; font-size: 11px; color: var(--muted); }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+  .subbar {
+    min-height: 42px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    padding: 6px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .tabs { display: flex; gap: 16px; align-items: center; }
+  .tab {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 6px 4px;
+    color: var(--muted);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .tab.active { color: var(--text); border-bottom-color: var(--accent); background: none; }
+  .layer-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .layer-btn { padding: 4px 9px; font-size: 11px; }
+  .layer-btn.active { border-color: var(--accent); background: #1e293b; color: #fff; }
+  .stage-area { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .canvas-wrap {
+    position: relative;
+    display: inline-block;
+    margin: 0 auto;
+    border: 1px solid var(--border);
+    background: #090b0e;
+  }
+  #pageCanvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
+  .crop-grid { display: flex; flex-direction: column; gap: 12px; }
+  .crop-card {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    padding: 10px;
+  }
+  .crop-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .crop-row-label {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 6px 0 4px;
+  }
+  .crop-panels { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+  .crop-panel {
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .crop-panel.fallback { border-color: var(--danger); }
+  .crop-panel-title {
+    padding: 4px 8px;
+    font-size: 11px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .crop-panel img { display: block; max-height: 260px; width: auto; }
+  .table-block { display: flex; flex-direction: column; gap: 8px; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  th { color: var(--muted); font-weight: 600; background: var(--surface); }
+  .empty-state {
+    margin: auto;
+    text-align: center;
+    color: var(--muted);
+    max-width: 420px;
+  }
+  .error-banner {
+    display: none;
+    padding: 8px 12px;
+    background: #3f1518;
+    border-bottom: 1px solid #7f1d1d;
+    color: #fecaca;
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="title-group">
+    <h1>Manga Mask &amp; Inpaint Eval Studio</h1>
+    <span class="status-text" id="statusText">Checking server...</span>
+  </div>
+  <div class="toolbar-actions">
+    <button id="btnSample">Load Sample Page</button>
+    <button id="btnUpload">Upload Image</button>
+    <input type="file" id="fileInput" accept="image/*" hidden>
+    <button id="btnDetect">Detect Boxes</button>
+    <button id="btnRawInpaint" title="Skip neural maskers and run Hayai/AOT directly on raw detector boxes">Raw Box Inpaint</button>
+    <button id="btnRun" class="primary">Run Mask &amp; Inpaint Compare</button>
+  </div>
+</header>
+<div class="error-banner" id="errorBanner"></div>
+
+<div class="workspace">
+  <aside>
+    <div>
+      <div class="section-label">Input Page</div>
+      <div class="drop-zone" id="dropZone">Drop manga page here, click to browse, or paste (Ctrl+V)</div>
+    </div>
+
+    <div>
+      <div class="section-label">Masking Models to Compare</div>
+      <label class="check-row"><input type="checkbox" id="chkDistill" checked> Distill UNet-R18 (14.5 MB)</label>
+      <label class="check-row"><input type="checkbox" id="chkCoverage" checked> BiRefNet Coverage (376 MB)</label>
+      <label class="check-row"><input type="checkbox" id="chkGlyph"> BiRefNet Glyph (376 MB)</label>
+      <label class="check-row"><input type="checkbox" id="chkBaseline" checked> PP-OCRv6 DB (Current)</label>
+      <label class="check-row"><input type="checkbox" id="chkBoxMask"> Raw Detector Box</label>
+      <div class="field" style="margin-top:6px;">
+        <label for="cropPadRange">Crop Pad <span id="cropPadVal">8 px</span></label>
+        <input type="range" id="cropPadRange" min="0" max="32" step="2" value="8">
+      </div>
+      <div class="field">
+        <label for="alphaRange">Overlay Opacity <span id="alphaVal">0.45</span></label>
+        <input type="range" id="alphaRange" min="0.1" max="0.9" step="0.05" value="0.45">
+      </div>
+      <label class="check-row"><input type="checkbox" id="chkBubbles"> Include bubble boxes (label 0)</label>
+    </div>
+
+    <div class="divider">
+      <div class="section-label">Inpainting Preview (512×512 ROI)</div>
+      <label class="check-row"><input type="checkbox" id="chkHayai" checked> Preview Hayai-Inpaint Nano</label>
+      <label class="check-row"><input type="checkbox" id="chkAot"> Preview AOT-GAN inpaint</label>
+      <div class="field">
+        <label for="inpaintSource">Inpaint Mask Source(s)</label>
+        <select id="inpaintSource">
+          <option value="all" selected>All enabled masks (side-by-side)</option>
+          <option value="distill">Distill UNet-R18 only</option>
+          <option value="coverage">BiRefNet Coverage only</option>
+          <option value="glyph">BiRefNet Glyph only</option>
+          <option value="baseline">PP-OCRv6 DB only</option>
+          <option value="box">Raw Detector Box only</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="dilateRange">Coverage / DB / Box Dilate <span id="dilateVal">2 px</span></label>
+        <input type="range" id="dilateRange" min="0" max="6" step="1" value="2">
+      </div>
+      <div class="field">
+        <label for="strokeDilateRange">Stroke Dilate (Distill / Glyph) <span id="strokeDilateVal">3 px</span></label>
+        <input type="range" id="strokeDilateRange" min="0" max="6" step="1" value="3">
+      </div>
+      <label class="check-row"><input type="checkbox" id="chkExpandHalo" checked> Expand white halo (Distill / Glyph)</label>
+      <div class="field">
+        <label for="haloRange">Max White Halo <span id="haloVal">12 px</span></label>
+        <input type="range" id="haloRange" min="0" max="20" step="1" value="12">
+      </div>
+      <div class="field">
+        <label for="featherRange">Feather <span id="featherVal">1 px</span></label>
+        <input type="range" id="featherRange" min="0" max="3" step="1" value="1">
+      </div>
+      <label class="check-row"><input type="checkbox" id="chkBwSnap" checked> B&amp;W Chroma Snap</label>
+      <label class="check-row"><input type="checkbox" id="chkSkipWhite"> Skip plain white bubbles (fast white-fill)</label>
+    </div>
+
+    <div class="divider" style="flex:1; display:flex; flex-direction:column; min-height:0;">
+      <div class="section-label" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>Boxes (<span id="boxCount">0</span>)</span>
+        <button id="btnClearBoxes" class="box-remove">Clear</button>
+      </div>
+      <div class="box-list" id="boxList"></div>
+      <div style="margin-top:6px; font-size:11px; color:var(--muted);">
+        Drag on the page image to add custom boxes, or click Detect Boxes.
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="subbar">
+      <div class="tabs">
+        <button class="tab active" data-tab="page">Full Page</button>
+        <button class="tab" data-tab="crops">Per-Crop Strips</button>
+        <button class="tab" data-tab="metrics">Metrics</button>
+      </div>
+      <div class="layer-bar" id="layerBar"></div>
+    </div>
+
+    <div class="stage-area" id="tabPage">
+      <div class="empty-state" id="emptyState">
+        Load a sample page or drop any manga image to run detector-v4-s, crop padding, BiRefNet masking, and side-by-side inpainting.
+      </div>
+      <div class="canvas-wrap" id="canvasWrap" style="display:none;">
+        <canvas id="pageCanvas"></canvas>
+      </div>
+    </div>
+
+    <div class="stage-area" id="tabCrops" style="display:none;">
+      <div class="crop-grid" id="cropGrid"></div>
+    </div>
+
+    <div class="stage-area" id="tabMetrics" style="display:none;">
+      <div class="table-block">
+        <div class="section-label">Mask Segmentation Metrics</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Variant</th>
+              <th>Dev</th>
+              <th>Load(ms)</th>
+              <th>Detect(ms)</th>
+              <th>Crops</th>
+              <th>Empty</th>
+              <th>Min(ms)</th>
+              <th>Med(ms)</th>
+              <th>P95(ms)</th>
+              <th>Max(ms)</th>
+              <th>Page(ms)</th>
+              <th>RAM(MB)</th>
+              <th>FG(px)</th>
+              <th>IoU vs DB</th>
+              <th>Area Delta</th>
+            </tr>
+          </thead>
+          <tbody id="metricsBody"></tbody>
+        </table>
+      </div>
+
+      <div class="table-block">
+        <div class="section-label">Inpainter Comparison (Native 512×512 ROI Clustering)</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Inpainter</th>
+              <th>Mask Source</th>
+              <th>Dilate(px)</th>
+              <th>Masked FG(px)</th>
+              <th>Load(ms)</th>
+              <th>512×512 ROIs</th>
+              <th>White Skips</th>
+              <th>ROI Min(ms)</th>
+              <th>ROI Med(ms)</th>
+              <th>ROI Max(ms)</th>
+              <th>Total Page(ms)</th>
+              <th>Peak RAM(MB)</th>
+            </tr>
+          </thead>
+          <tbody id="inpaintMetricsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+const SOURCE_META = {
+  distill: "Distill (14.5M)",
+  coverage: "BiRefNet Cov",
+  glyph: "BiRefNet Glyph",
+  baseline: "PP-OCRv6 DB",
+  box: "Raw Box",
+};
+const SOURCE_ORDER = ["distill", "coverage", "glyph", "baseline", "box"];
+
+const state = {
+  imageB64: null,
+  imgEl: null,
+  width: 0,
+  height: 0,
+  boxes: [],
+  result: null,
+  activeLayer: "distill",
+  activeTab: "page",
+  dragStart: null,
+  dragCurrent: null,
+  layerImgs: {},
+};
+
+const els = {
+  statusText: document.getElementById("statusText"),
+  errorBanner: document.getElementById("errorBanner"),
+  btnSample: document.getElementById("btnSample"),
+  btnUpload: document.getElementById("btnUpload"),
+  fileInput: document.getElementById("fileInput"),
+  btnDetect: document.getElementById("btnDetect"),
+  btnRawInpaint: document.getElementById("btnRawInpaint"),
+  btnRun: document.getElementById("btnRun"),
+  btnClearBoxes: document.getElementById("btnClearBoxes"),
+  dropZone: document.getElementById("dropZone"),
+  chkDistill: document.getElementById("chkDistill"),
+  chkCoverage: document.getElementById("chkCoverage"),
+  chkGlyph: document.getElementById("chkGlyph"),
+  chkBaseline: document.getElementById("chkBaseline"),
+  chkBoxMask: document.getElementById("chkBoxMask"),
+  cropPadRange: document.getElementById("cropPadRange"),
+  cropPadVal: document.getElementById("cropPadVal"),
+  alphaRange: document.getElementById("alphaRange"),
+  alphaVal: document.getElementById("alphaVal"),
+  chkBubbles: document.getElementById("chkBubbles"),
+  chkAot: document.getElementById("chkAot"),
+  chkHayai: document.getElementById("chkHayai"),
+  inpaintSource: document.getElementById("inpaintSource"),
+  dilateRange: document.getElementById("dilateRange"),
+  dilateVal: document.getElementById("dilateVal"),
+  strokeDilateRange: document.getElementById("strokeDilateRange"),
+  strokeDilateVal: document.getElementById("strokeDilateVal"),
+  chkExpandHalo: document.getElementById("chkExpandHalo"),
+  haloRange: document.getElementById("haloRange"),
+  haloVal: document.getElementById("haloVal"),
+  featherRange: document.getElementById("featherRange"),
+  featherVal: document.getElementById("featherVal"),
+  chkBwSnap: document.getElementById("chkBwSnap"),
+  chkSkipWhite: document.getElementById("chkSkipWhite"),
+  boxCount: document.getElementById("boxCount"),
+  boxList: document.getElementById("boxList"),
+  layerBar: document.getElementById("layerBar"),
+  emptyState: document.getElementById("emptyState"),
+  canvasWrap: document.getElementById("canvasWrap"),
+  pageCanvas: document.getElementById("pageCanvas"),
+  cropGrid: document.getElementById("cropGrid"),
+  metricsBody: document.getElementById("metricsBody"),
+  inpaintMetricsBody: document.getElementById("inpaintMetricsBody"),
+};
+
+function showError(msg) {
+  if (!msg) {
+    els.errorBanner.style.display = "none";
+    els.errorBanner.textContent = "";
+    return;
+  }
+  els.errorBanner.style.display = "block";
+  els.errorBanner.textContent = msg;
+}
+
+function setBusy(busy, label) {
+  els.btnSample.disabled = busy;
+  els.btnUpload.disabled = busy;
+  els.btnDetect.disabled = busy;
+  els.btnRawInpaint.disabled = busy;
+  els.btnRun.disabled = busy;
+  if (label) els.statusText.textContent = label;
+}
+
+async function fetchStatus() {
+  const res = await fetch("/api/status");
+  const data = await res.json();
+  const w = data.weights || {};
+  const loaded = (data.loaded_variants || []).join(", ") || "lazy";
+  els.statusText.textContent =
+    `device=${data.device} | distill=${!!w.distill} cov=${!!w.coverage} glyph=${!!w.glyph} hayai=${!!w.hayai} aot=${!!w.aot} | loaded=${loaded}`;
+
+  const bindAvail = (chk, avail) => {
+    chk.disabled = !avail;
+    if (!avail) chk.checked = false;
+  };
+  bindAvail(els.chkDistill, !!w.distill);
+  bindAvail(els.chkCoverage, !!w.coverage);
+  bindAvail(els.chkGlyph, !!w.glyph);
+  bindAvail(els.chkBaseline, !!w.paddle_det);
+  bindAvail(els.chkAot, !!w.aot);
+  bindAvail(els.chkHayai, !!w.hayai);
+}
+
+function loadImageSrc(b64) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = b64;
+  });
+}
+
+async function setPageImage(b64) {
+  showError("");
+  const img = await loadImageSrc(b64);
+  state.imageB64 = b64;
+  state.imgEl = img;
+  state.width = img.naturalWidth;
+  state.height = img.naturalHeight;
+  state.boxes = [];
+  state.result = null;
+  state.layerImgs = {};
+  state.activeLayer = "original";
+  els.emptyState.style.display = "none";
+  els.canvasWrap.style.display = "inline-block";
+  els.pageCanvas.width = state.width;
+  els.pageCanvas.height = state.height;
+  renderBoxList();
+  renderLayerBar();
+  renderResults();
+  drawCanvas();
+}
+
+function renderBoxList() {
+  els.boxCount.textContent = String(state.boxes.length);
+  els.boxList.innerHTML = "";
+  state.boxes.forEach((b, idx) => {
+    const row = document.createElement("div");
+    row.className = "box-item";
+    const [x1, y1, x2, y2] = b.bbox;
+    const text = document.createElement("span");
+    text.textContent = `#${idx} ${b.class_name || "box"} [${x1},${y1},${x2},${y2}]`;
+    const rm = document.createElement("button");
+    rm.className = "box-remove";
+    rm.textContent = "x";
+    rm.onclick = () => {
+      state.boxes.splice(idx, 1);
+      renderBoxList();
+      drawCanvas();
+    };
+    row.appendChild(text);
+    row.appendChild(rm);
+    els.boxList.appendChild(row);
+  });
+}
+
+function renderLayerBar() {
+  els.layerBar.innerHTML = "";
+  if (!state.imageB64) return;
+  const layers = [["original", "Original"]];
+  const ov = (state.result && state.result.full_overlays) || {};
+
+  SOURCE_ORDER.forEach((src) => {
+    if (ov[src]) layers.push([src, `${SOURCE_META[src]} Mask`]);
+  });
+  SOURCE_ORDER.forEach((src) => {
+    const hKey = `hayai:${src}`;
+    if (ov[hKey]) layers.push([hKey, `Hayai · ${SOURCE_META[src]}`]);
+  });
+  SOURCE_ORDER.forEach((src) => {
+    const aKey = `aot:${src}`;
+    if (ov[aKey]) layers.push([aKey, `AOT · ${SOURCE_META[src]}`]);
+  });
+
+  if (!layers.some(([k]) => k === state.activeLayer)) {
+    state.activeLayer = layers[layers.length - 1][0];
+  }
+  layers.forEach(([key, label]) => {
+    const btn = document.createElement("button");
+    btn.className = "layer-btn" + (state.activeLayer === key ? " active" : "");
+    btn.textContent = label;
+    btn.onclick = () => {
+      state.activeLayer = key;
+      renderLayerBar();
+      drawCanvas();
+    };
+    els.layerBar.appendChild(btn);
+  });
+}
+
+function drawCanvas() {
+  if (!state.imgEl) return;
+  const ctx = els.pageCanvas.getContext("2d");
+  const layerImg = (state.activeLayer !== "original" && state.layerImgs[state.activeLayer]) || state.imgEl;
+  ctx.clearRect(0, 0, state.width, state.height);
+  ctx.drawImage(layerImg, 0, 0);
+
+  if (state.activeLayer === "original") {
+    ctx.lineWidth = 2;
+    state.boxes.forEach((b, idx) => {
+      const [x1, y1, x2, y2] = b.bbox;
+      ctx.strokeStyle = b.label === 0 ? "#a855f7" : "#22c55e";
+      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.font = "12px monospace";
+      ctx.fillText(`#${idx}`, x1 + 3, Math.max(12, y1 + 12));
+    });
+  }
+
+  if (state.dragStart && state.dragCurrent) {
+    const x = Math.min(state.dragStart.x, state.dragCurrent.x);
+    const y = Math.min(state.dragStart.y, state.dragCurrent.y);
+    const w = Math.abs(state.dragCurrent.x - state.dragStart.x);
+    const h = Math.abs(state.dragCurrent.y - state.dragStart.y);
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([]);
+  }
+}
+
+function renderResults() {
+  els.cropGrid.innerHTML = "";
+  els.metricsBody.innerHTML = "";
+  els.inpaintMetricsBody.innerHTML = "";
+  if (!state.result) return;
+
+  const activeSources = state.result.inpaint_mask_sources || [];
+
+  state.result.crops.forEach((crop) => {
+    const card = document.createElement("div");
+    card.className = "crop-card";
+    const meta = document.createElement("div");
+    meta.className = "crop-meta";
+    meta.textContent = `Crop #${crop.index} | box=${JSON.stringify(crop.orig_box)} | padded=${crop.width}x${crop.height}`;
+    card.appendChild(meta);
+
+    const makePanel = (title, src, fallback = false) => {
+      const p = document.createElement("div");
+      p.className = "crop-panel" + (fallback ? " fallback" : "");
+      const t = document.createElement("div");
+      t.className = "crop-panel-title";
+      t.textContent = title;
+      const img = document.createElement("img");
+      img.src = src;
+      p.appendChild(t);
+      p.appendChild(img);
+      return p;
+    };
+
+    const maskLabel = document.createElement("div");
+    maskLabel.className = "crop-row-label";
+    maskLabel.textContent = "Masks";
+    card.appendChild(maskLabel);
+
+    const maskPanels = document.createElement("div");
+    maskPanels.className = "crop-panels";
+    maskPanels.appendChild(makePanel("Original", crop.orig_b64));
+    ["distill", "coverage", "glyph"].forEach((key) => {
+      const v = crop.variants && crop.variants[key];
+      if (!v) return;
+      const name = SOURCE_META[key];
+      const title = v.used_fallback ? `${name} [FALLBACK]` : `${name} (${v.latency_ms}ms, ${v.fg_pixels}px)`;
+      maskPanels.appendChild(makePanel(title, v.overlay_b64, v.used_fallback));
+    });
+    if (crop.baseline_b64) maskPanels.appendChild(makePanel("PP-OCRv6 DB", crop.baseline_b64));
+    if (crop.box_b64 && (els.chkBoxMask.checked || activeSources.includes("box") || !Object.keys(crop.variants || {}).length)) {
+      maskPanels.appendChild(makePanel("Raw Box", crop.box_b64));
+    }
+    card.appendChild(maskPanels);
+
+    const inpaints = crop.inpaints || {};
+    const inpaintKeys = [];
+    SOURCE_ORDER.forEach((src) => {
+      if (inpaints[`hayai:${src}`]) inpaintKeys.push([`hayai:${src}`, `Hayai · ${SOURCE_META[src]}`]);
+    });
+    SOURCE_ORDER.forEach((src) => {
+      if (inpaints[`aot:${src}`]) inpaintKeys.push([`aot:${src}`, `AOT · ${SOURCE_META[src]}`]);
+    });
+    if (inpaintKeys.length > 0) {
+      const inpLabel = document.createElement("div");
+      inpLabel.className = "crop-row-label";
+      inpLabel.textContent = "Inpainting Quality Comparison";
+      card.appendChild(inpLabel);
+
+      const inpPanels = document.createElement("div");
+      inpPanels.className = "crop-panels";
+      inpaintKeys.forEach(([k, title]) => inpPanels.appendChild(makePanel(title, inpaints[k])));
+      card.appendChild(inpPanels);
+    }
+
+    els.cropGrid.appendChild(card);
+  });
+
+  if (state.result.metrics.length === 0) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="15" style="color:var(--muted);">No neural maskers selected; using DB/Box masks directly.</td>`;
+    els.metricsBody.appendChild(tr);
+  }
+  state.result.metrics.forEach((m) => {
+    const tr = document.createElement("tr");
+    const iou = m.pixel_iou === null ? "-" : m.pixel_iou.toFixed(4);
+    const delta = m.fg_area_delta_px === null ? "-" : `${m.fg_area_delta_px} (${m.fg_area_delta_pct}%)`;
+    const variantLabel = m.halo_px > 0 ? `${m.variant} (+${m.halo_px}h)` : m.variant;
+    tr.innerHTML = `
+      <td>${variantLabel}</td>
+      <td>${m.device}</td>
+      <td>${m.load_ms}</td>
+      <td>${m.detect_ms}</td>
+      <td>${m.num_crops}</td>
+      <td>${m.empty_masks}</td>
+      <td>${m.lat_min_ms}</td>
+      <td>${m.lat_median_ms}</td>
+      <td>${m.lat_p95_ms}</td>
+      <td>${m.lat_max_ms}</td>
+      <td>${m.total_page_ms}</td>
+      <td>${m.peak_ram_mb}</td>
+      <td>${m.fg_pixels}</td>
+      <td>${iou}</td>
+      <td>${delta}</td>
+    `;
+    els.metricsBody.appendChild(tr);
+  });
+
+  const inpRows = state.result.inpaint_metrics || [];
+  if (inpRows.length === 0) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="12" style="color:var(--muted);">Enable Preview Hayai-Inpaint Nano or Preview AOT-GAN to log inpainting metrics.</td>`;
+    els.inpaintMetricsBody.appendChild(tr);
+  } else {
+    inpRows.forEach((r) => {
+      const tr = document.createElement("tr");
+      const dilateLabel = r.halo_px > 0 ? `${r.dilate_px} (+${r.halo_px}h)` : (r.dilate_px ?? "-");
+      tr.innerHTML = `
+        <td>${r.inpainter}</td>
+        <td>${SOURCE_META[r.mask_source] || r.mask_source}</td>
+        <td>${dilateLabel}</td>
+        <td>${r.fg_pixels ?? "-"}</td>
+        <td>${r.load_ms}</td>
+        <td>${r.num_rois}</td>
+        <td>${r.skipped_white_rois}</td>
+        <td>${r.roi_lat_min_ms}</td>
+        <td>${r.roi_lat_median_ms}</td>
+        <td>${r.roi_lat_max_ms}</td>
+        <td>${r.total_ms}</td>
+        <td>${r.peak_ram_mb}</td>
+      `;
+      els.inpaintMetricsBody.appendChild(tr);
+    });
+  }
+}
+
+async function detectOnly() {
+  if (!state.imageB64) return;
+  showError("");
+  setBusy(true, "Detecting boxes...");
+  try {
+    const res = await fetch("/api/detect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image_b64: state.imageB64, include_bubbles: els.chkBubbles.checked }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Detection failed");
+    state.boxes = data.boxes || [];
+    state.activeLayer = "original";
+    renderBoxList();
+    renderLayerBar();
+    drawCanvas();
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    setBusy(false);
+    fetchStatus();
+  }
+}
+
+function selectedMaskVariants() {
+  const out = [];
+  if (els.chkDistill.checked && !els.chkDistill.disabled) out.push("distill");
+  if (els.chkCoverage.checked && !els.chkCoverage.disabled) out.push("coverage");
+  if (els.chkGlyph.checked && !els.chkGlyph.disabled) out.push("glyph");
+  return out;
+}
+
+function selectedInpaintSources(maskVariants) {
+  const picked = els.inpaintSource.value;
+  if (picked !== "all") return [picked];
+  const allChecked = [...maskVariants];
+  if (els.chkBaseline.checked && !els.chkBaseline.disabled) allChecked.push("baseline");
+  if (els.chkBoxMask.checked || allChecked.length === 0) allChecked.push("box");
+  return allChecked;
+}
+
+async function runFullEval() {
+  if (!state.imageB64) return;
+  showError("");
+  setBusy(true, "Running Detect -> Mask -> Inpaint Compare...");
+  try {
+    const useAuto = state.boxes.length === 0;
+    const maskVariants = selectedMaskVariants();
+    const inpaintSources = selectedInpaintSources(maskVariants);
+    if (["distill", "coverage", "glyph"].includes(els.inpaintSource.value) && !maskVariants.includes(els.inpaintSource.value)) {
+      maskVariants.push(els.inpaintSource.value);
+    }
+
+    const res = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        image_b64: state.imageB64,
+        boxes: useAuto ? null : state.boxes,
+        auto_detect: useAuto,
+        mask_variants: maskVariants,
+        crop_pad: Number(els.cropPadRange.value),
+        overlay_alpha: Number(els.alphaRange.value),
+        include_bubbles: els.chkBubbles.checked,
+        include_baseline: els.chkBaseline.checked || inpaintSources.includes("baseline"),
+        include_box_mask: els.chkBoxMask.checked || inpaintSources.includes("box"),
+        include_aot: els.chkAot.checked,
+        include_hayai: els.chkHayai.checked,
+        inpaint_mask_source: inpaintSources[0] || "distill",
+        inpaint_mask_sources: inpaintSources,
+        inpaint_dilate: Number(els.dilateRange.value),
+        stroke_dilate: Number(els.strokeDilateRange.value),
+        expand_white_halo: els.chkExpandHalo.checked,
+        white_halo_px: Number(els.haloRange.value),
+        inpaint_feather: Number(els.featherRange.value),
+        bw_snap: els.chkBwSnap.checked,
+        skip_white_bubbles: els.chkSkipWhite.checked,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Evaluation failed");
+    state.boxes = data.boxes || [];
+    state.result = data;
+    state.layerImgs = {};
+    for (const [k, b64] of Object.entries(data.full_overlays || {})) {
+      state.layerImgs[k] = await loadImageSrc(b64);
+    }
+    const primary = data.inpaint_mask_source;
+    state.activeLayer = (primary && data.full_overlays[`hayai:${primary}`])
+      ? `hayai:${primary}`
+      : (data.full_overlays.hayai || data.full_overlays.aot || data.full_overlays.distill || data.full_overlays.coverage || "original");
+    renderBoxList();
+    renderLayerBar();
+    renderResults();
+    drawCanvas();
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    setBusy(false);
+    fetchStatus();
+  }
+}
+
+function handleFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    await setPageImage(reader.result);
+  };
+  reader.readAsDataURL(file);
+}
+
+els.btnSample.onclick = async () => {
+  showError("");
+  setBusy(true, "Loading sample page...");
+  try {
+    const res = await fetch("/api/sample");
+    const data = await res.json();
+    await setPageImage(data.image_b64);
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    setBusy(false);
+    fetchStatus();
+  }
+};
+
+els.btnUpload.onclick = () => els.fileInput.click();
+els.dropZone.onclick = () => els.fileInput.click();
+els.fileInput.onchange = (e) => handleFile(e.target.files[0]);
+els.dropZone.ondragover = (e) => { e.preventDefault(); els.dropZone.classList.add("dragover"); };
+els.dropZone.ondragleave = () => els.dropZone.classList.remove("dragover");
+els.dropZone.ondrop = (e) => {
+  e.preventDefault();
+  els.dropZone.classList.remove("dragover");
+  handleFile(e.dataTransfer.files[0]);
+};
+window.addEventListener("paste", (e) => {
+  const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+  if (item) handleFile(item.getAsFile());
+});
+
+els.cropPadRange.oninput = () => { els.cropPadVal.textContent = `${els.cropPadRange.value} px`; };
+els.alphaRange.oninput = () => { els.alphaVal.textContent = els.alphaRange.value; };
+els.dilateRange.oninput = () => { els.dilateVal.textContent = `${els.dilateRange.value} px`; };
+els.strokeDilateRange.oninput = () => { els.strokeDilateVal.textContent = `${els.strokeDilateRange.value} px`; };
+els.chkExpandHalo.onchange = () => { els.haloRange.disabled = !els.chkExpandHalo.checked; };
+els.haloRange.oninput = () => { els.haloVal.textContent = `${els.haloRange.value} px`; };
+els.featherRange.oninput = () => { els.featherVal.textContent = `${els.featherRange.value} px`; };
+els.btnDetect.onclick = detectOnly;
+els.btnRawInpaint.onclick = () => {
+  els.chkDistill.checked = false;
+  els.chkCoverage.checked = false;
+  els.chkGlyph.checked = false;
+  els.chkBaseline.checked = false;
+  els.chkBoxMask.checked = true;
+  els.inpaintSource.value = "box";
+  if (!els.chkHayai.checked && !els.chkAot.checked) {
+    els.chkHayai.checked = true;
+  }
+  runFullEval();
+};
+els.btnRun.onclick = runFullEval;
+els.btnClearBoxes.onclick = () => { state.boxes = []; renderBoxList(); drawCanvas(); };
+
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.onclick = () => {
+    state.activeTab = btn.dataset.tab;
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
+    document.getElementById("tabPage").style.display = state.activeTab === "page" ? "flex" : "none";
+    document.getElementById("tabCrops").style.display = state.activeTab === "crops" ? "flex" : "none";
+    document.getElementById("tabMetrics").style.display = state.activeTab === "metrics" ? "flex" : "none";
+    els.layerBar.style.display = state.activeTab === "page" ? "flex" : "none";
+  };
+});
+
+function canvasPoint(evt) {
+  const rect = els.pageCanvas.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(state.width, Math.round(((evt.clientX - rect.left) / rect.width) * state.width))),
+    y: Math.max(0, Math.min(state.height, Math.round(((evt.clientY - rect.top) / rect.height) * state.height))),
+  };
+}
+els.pageCanvas.onmousedown = (e) => {
+  if (!state.imgEl) return;
+  state.dragStart = canvasPoint(e);
+  state.dragCurrent = state.dragStart;
+};
+window.addEventListener("mousemove", (e) => {
+  if (!state.dragStart) return;
+  state.dragCurrent = canvasPoint(e);
+  drawCanvas();
+});
+window.addEventListener("mouseup", () => {
+  if (!state.dragStart || !state.dragCurrent) return;
+  const x1 = Math.min(state.dragStart.x, state.dragCurrent.x);
+  const y1 = Math.min(state.dragStart.y, state.dragCurrent.y);
+  const x2 = Math.max(state.dragStart.x, state.dragCurrent.x);
+  const y2 = Math.max(state.dragStart.y, state.dragCurrent.y);
+  state.dragStart = null;
+  state.dragCurrent = null;
+  if (x2 - x1 >= 8 && y2 - y1 >= 8) {
+    state.boxes.push({ id: state.boxes.length, bbox: [x1, y1, x2, y2], label: 2, class_name: "manual" });
+    state.activeLayer = "original";
+    renderBoxList();
+    renderLayerBar();
+  }
+  drawCanvas();
+});
+
+fetchStatus();
+</script>
+</body>
+</html>

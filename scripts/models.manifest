@@ -32,6 +32,18 @@
       "source_url": "https://github.com/KimreneOuk/TachiyomiATVibe/releases/download/inpainting-fp16-v1/aot_512_regen_gap_fp16.tflite"
     },
     {
+      "path": "inpainting/hayai_inpaint_nano_512.onnx",
+      "size_bytes": 9198267,
+      "sha256": "77780a305b84485df69eac2405fff715efd3ba36bef94ccec552dcda44197f4e",
+      "source_url": "https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/resolve/85164ed9a23febf7d17ac8a303b89acf78262764/hayai_inpaint_nano_512.onnx"
+    },
+    {
+      "path": "masking/comic-text-mask-distill-int8.onnx",
+      "size_bytes": 14484586,
+      "sha256": "0edc65b00d6d08a724937c95a8b3164c449057d55c24a6443f253e754ce673ea",
+      "source_url": "https://huggingface.co/cinderella233/comic-text-mask-distill/resolve/1cc58e9e156690e0cb917731ecbca868789693b0/comic-text-mask-distill-int8.onnx"
+    },
+    {
       "path": "ocr/decoder_init.onnx",
       "size_bytes": 24875052,
       "sha256": "612f97e22848620fb36fcac611467689cb4213d91f2d84f6a19042ad57d475f1",

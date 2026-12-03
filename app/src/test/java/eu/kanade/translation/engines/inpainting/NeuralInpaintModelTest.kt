@@ -14,10 +14,11 @@ class NeuralInpaintModelTest {
     }
 
     @Test
-    fun `only the LiteRT and AOT-GAN options exist`() {
+    fun `only the LiteRT AOT-GAN and Hayai Nano options exist`() {
         NeuralInpaintModel.entries.toSet() shouldBe setOf(
             NeuralInpaintModel.LAMA_LITERT_GPU,
             NeuralInpaintModel.AOT_GAN,
+            NeuralInpaintModel.HAYAI_NANO,
         )
     }
 
@@ -26,6 +27,7 @@ class NeuralInpaintModelTest {
         (NeuralInpaintModel.fromPrefOrNull("INVALID") ?: NeuralInpaintModel.DEFAULT) shouldBe NeuralInpaintModel.LAMA_LITERT_GPU
         NeuralInpaintModel.fromPrefOrNull("aot_gan") shouldBe NeuralInpaintModel.AOT_GAN
         NeuralInpaintModel.fromPrefOrNull("lama_litert_gpu") shouldBe NeuralInpaintModel.LAMA_LITERT_GPU
+        NeuralInpaintModel.fromPrefOrNull("hayai_nano") shouldBe NeuralInpaintModel.HAYAI_NANO
     }
 
     @Test

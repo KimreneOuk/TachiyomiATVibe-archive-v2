@@ -11,6 +11,7 @@ import com.google.ai.edge.litert.TensorType
 import eu.kanade.translation.engines.inpainting.InpaintBoxGeometry
 import eu.kanade.translation.engines.inpainting.InpaintPadOps
 import eu.kanade.translation.engines.inpainting.InpaintPixelOps
+import eu.kanade.translation.engines.inpainting.MaskClusterProcessor
 import eu.kanade.translation.engines.inpainting.PushPullGradient
 import eu.kanade.translation.engines.inpainting.bubble.BubbleMaskBuilder
 import eu.kanade.translation.model.TranslationBlock
@@ -385,6 +386,48 @@ class LiteRTMangaInpaintingEngine(
         ensureInitialized()
         if (model == null) return null
         fillPatchesInPlace(image, groupBoxes)
+        return image
+    }
+
+    /**
+     * Neural fill for an arbitrary full-page binary [pageMask] (from Distill + halo expansion),
+     * sharing [MaskClusterProcessor.runMaskedPageInpainting] with Hayai.
+     */
+    @Synchronized
+    fun inpaintMaskedPage(
+        image: Bitmap,
+        pageMask: ByteArray,
+        skipWhiteBubbles: Boolean = true,
+    ): Bitmap? {
+        val pageW = image.width
+        val pageH = image.height
+        val n = pageW * pageH
+        if (pageW <= 0 || pageH <= 0 || pageMask.size < n) return image
+        if (pageMask.none { it != 0.toByte() }) return image
+        ensureInitialized()
+        if (model == null) return null
+
+        val pixels = IntArray(n)
+        image.getPixels(pixels, 0, pageW, 0, 0, pageW, pageH)
+        MaskClusterProcessor.runMaskedPageInpainting(
+            workPixels = pixels,
+            pageMask = pageMask,
+            width = pageW,
+            height = pageH,
+            skipWhiteBubbles = skipWhiteBubbles,
+            bwSnap = true,
+            cropSize = MODEL_INPUT_SIZE,
+            minContext = 72,
+        ) { cropPixels, cropCtxMask, _ ->
+            System.arraycopy(cropPixels, 0, paddedSourcePixels, 0, MODEL_INPUT_SIZE * MODEL_INPUT_SIZE)
+            for (i in 0 until MODEL_INPUT_SIZE * MODEL_INPUT_SIZE) {
+                paddedMaskPixels[i] = if (cropCtxMask[i] != 0.toByte()) 0xFFFFFFFF.toInt() else 0
+            }
+            val outputValues = runPaddedModel() ?: return@runMaskedPageInpainting null
+            decodeOutputSquare(outputValues, MODEL_INPUT_SIZE)
+        } ?: return null
+
+        image.setPixels(pixels, 0, pageW, 0, 0, pageW, pageH)
         return image
     }
 

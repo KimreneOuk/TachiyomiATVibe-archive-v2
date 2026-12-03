@@ -136,6 +136,7 @@ object SettingsTranslationScreen : SearchableSettings {
         val neuralModels = mapOf(
             NeuralInpaintModel.LAMA_LITERT_GPU to stringResource(ATMR.strings.pref_inpainting_mode_lama_gpu),
             NeuralInpaintModel.AOT_GAN to stringResource(ATMR.strings.pref_inpainting_neural_model_aot_gan),
+            NeuralInpaintModel.HAYAI_NANO to stringResource(ATMR.strings.pref_inpainting_neural_model_hayai_nano),
         )
         val preferenceItems = persistentListOf<Preference.PreferenceItem<out Any>>(
             Preference.PreferenceItem.ListPreference(

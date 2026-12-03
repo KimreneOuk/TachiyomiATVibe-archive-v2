@@ -41,13 +41,6 @@ class NeuralInpaintingCoordinator(
         internal const val MAX_INFERENCE_DIM = 768
         internal const val MAX_TOTAL_PIXELS = MAX_INFERENCE_DIM * MAX_INFERENCE_DIM
 
-        // PaddleOCR-v6 solid-box erase-mask tunables. Defaults match
-        // the validated prototype; kept
-        // internal (no settings surface).
-        internal const val PADDLE_CROP_PAD = 12
-        internal const val PADDLE_THRESH = 0.15f
-        internal const val PADDLE_BOX_THRESH = 0.24f
-        internal const val PADDLE_UNCLIP_RATIO = 1.6f
         internal const val REPORT_FREE_TEXT_PAD = 2
         internal const val REPORT_FREE_TEXT_DILATE = 3
         internal const val REPORT_AOT_CONTEXT = 512
@@ -115,12 +108,17 @@ class NeuralInpaintingCoordinator(
     internal var dynamicSession: OrtSession? = null
     internal var dynamicSessionRoute = "dynamic_cpu"
     internal val nnapiHealth = NnapiHealthMonitor()
-    var paddleDetector: eu.kanade.translation.engines.vision.ocr.PaddleOcrV6DetEngine? = null
+
+    /** Builds a full-page 0/1 free-text mask via `DistilledFreeTextMaskEngine`. */
+    var freeTextMaskProvider: ((image: Bitmap, freeTextBoxes: List<IntArray>) -> ByteArray?)? = null
+
+    /** Scoped free-text mask active during one [runInpaintRegions] invocation. */
+    internal var activeFreeTextMask: ByteArray? = null
 
     /**
-     * Optional LiteRT neural fill for Paddle-refined free-text groups. If it
-     * returns null, an explicitly initialized legacy ONNX session may be
-     * tried; without one, the group uses the classical free-text path.
+     * Optional neural fill for free-text groups / masks. If it returns null,
+     * an explicitly initialized legacy ONNX session may be tried; otherwise
+     * the group uses the classical free-text path.
      */
     var freeTextNeuralFill: ((image: Bitmap, groupBoxes: List<IntArray>) -> Bitmap?)? = null
 
@@ -203,7 +201,9 @@ class NeuralInpaintingCoordinator(
     fun isInitialized(): Boolean = when (neuralModel) {
         NeuralInpaintModel.AOT_GAN ->
             fixedSession != null || dynamicSession != null || fixedQnnSession != null || fixedNnapiSession != null
-        NeuralInpaintModel.LAMA_LITERT_GPU -> false
+        NeuralInpaintModel.LAMA_LITERT_GPU,
+        NeuralInpaintModel.HAYAI_NANO,
+        -> false
     }
 
     /**

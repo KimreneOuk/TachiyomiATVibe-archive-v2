@@ -293,6 +293,52 @@ class OnnxModelStore(private val context: Context) {
         return copyIfNeeded(dir, "ffdnet_fp16.onnx", "models/coloring/ffdnet_fp16.onnx")
     }
 
+    fun distillTextMaskAvailable(): Boolean {
+        val dir = File(modelsDir, "masking")
+        return File(dir, "comic-text-mask-distill-int8.onnx").exists()
+    }
+
+    fun distillTextMaskAssetsAvailable(): Boolean {
+        return distillTextMaskAvailable() ||
+            try {
+                context.assets.list("models/masking")?.contains("comic-text-mask-distill-int8.onnx") == true
+            } catch (_: Exception) {
+                false
+            }
+    }
+
+    fun ensureDistillTextMask(): File {
+        val dir = File(modelsDir, "masking").also { if (!it.exists()) it.mkdirs() }
+        return copyIfNeeded(
+            dir,
+            "comic-text-mask-distill-int8.onnx",
+            "models/masking/comic-text-mask-distill-int8.onnx",
+        )
+    }
+
+    fun hayaiInpaintNanoAvailable(): Boolean {
+        val dir = File(modelsDir, "inpainting")
+        return File(dir, "hayai_inpaint_nano_512.onnx").exists()
+    }
+
+    fun hayaiInpaintNanoAssetsAvailable(): Boolean {
+        return hayaiInpaintNanoAvailable() ||
+            try {
+                context.assets.list("models/inpainting")?.contains("hayai_inpaint_nano_512.onnx") == true
+            } catch (_: Exception) {
+                false
+            }
+    }
+
+    fun ensureHayaiInpaintNano(): File {
+        val dir = File(modelsDir, "inpainting").also { if (!it.exists()) it.mkdirs() }
+        return copyIfNeeded(
+            dir,
+            "hayai_inpaint_nano_512.onnx",
+            "models/inpainting/hayai_inpaint_nano_512.onnx",
+        )
+    }
+
     fun liteRtVisionAssetsAvailable(): Boolean {
         val dir = File(modelsDir, "litert-vision")
         val onDisk = File(dir, "detector_v4_s_fp32.tflite").exists()

@@ -207,6 +207,31 @@ class PageInpaintingEngineTest {
     }
 
     @Test
+    fun `HAYAI_NANO option binds freeText and bubble delegates without LiteRT`() {
+        val inpainter = mockk<NeuralInpaintingCoordinator>()
+        val hayai = mockk<eu.kanade.translation.engines.inpainting.hayai.HayaiOnnxInpaintingEngine>()
+        val cleaned = mockk<Bitmap>()
+        every { hayai.isAvailable() } returns true
+        every { inpainter.freeTextNeuralFill = any() } just runs
+        every { inpainter.bubbleNeuralFill = any() } just runs
+        every { inpainter.lastRunDegraded } returns false
+        every { inpainter.inpaintRegions(any(), any(), any(), any(), any()) } returns cleaned
+        val page = PageTranslation().apply { inpaintMaskBoxes = listOf(InpaintMaskBox(10, 20, 40, 60, 2)) }
+
+        PageInpaintingEngine(
+            InpaintingMode.BALANCE,
+            inpainter,
+            litertInpainter = null,
+            neuralModel = tachiyomi.domain.translation.NeuralInpaintModel.HAYAI_NANO,
+            hayaiInpainter = hayai,
+        ).inpaint(bitmap(), page) shouldBe cleaned
+
+        page.inpaintingModeUsed shouldBe "BALANCE:HAYAI_ONNX"
+        verify { inpainter.freeTextNeuralFill = any<((Bitmap, List<IntArray>) -> Bitmap?)>() }
+        verify { inpainter.bubbleNeuralFill = any<((Bitmap, ByteArray, IntArray, Int) -> IntArray?)>() }
+    }
+
+    @Test
     fun `FAST mode never engages the LiteRT delegate`() {
         val inpainter = mockk<NeuralInpaintingCoordinator>()
         val litert = mockk<LiteRTMangaInpaintingEngine>()

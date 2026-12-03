@@ -2,6 +2,7 @@ package eu.kanade.translation.engines.inpainting
 
 import android.graphics.Bitmap
 import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator
+import eu.kanade.translation.engines.inpainting.hayai.HayaiOnnxInpaintingEngine
 import eu.kanade.translation.engines.inpainting.litert.LiteRTMangaInpaintingEngine
 import eu.kanade.translation.engines.inpainting.litert.LiteRtInpaintingAssetManager
 import eu.kanade.translation.engines.runtime.EngineMemoryBudget
@@ -18,8 +19,15 @@ class PageInpaintingEngine(
     private val litertInpainter: LiteRTMangaInpaintingEngine? = null,
     private val neuralModel: NeuralInpaintModel = NeuralInpaintModel.LAMA_LITERT_GPU,
     private val notifyInpaintFailed: (String) -> Unit = { InpaintingFailureNotifier.announce(it) },
+    private val hayaiInpainter: HayaiOnnxInpaintingEngine? = null,
 ) {
     private val neuralModelDisplayName = LiteRtInpaintingAssetManager.displayNameFor(neuralModel)
+
+    private fun isSelectedNeuralAvailable(): Boolean = if (neuralModel == NeuralInpaintModel.HAYAI_NANO) {
+        hayaiInpainter?.isAvailable() == true
+    } else {
+        litertInpainter?.isAvailable() == true
+    }
 
     fun inpaint(bitmap: Bitmap, pageTranslation: PageTranslation): Bitmap? {
         // Persisted masks and detector-only regions can outlive OCR blocks.
@@ -35,7 +43,7 @@ class PageInpaintingEngine(
         return try {
             pageTranslation.inpaintStatus = StageStatus.RUNNING
             pageTranslation.updatedAt = System.currentTimeMillis()
-            val neuralAvailable = litertInpainter?.isAvailable() == true
+            val neuralAvailable = isSelectedNeuralAvailable()
             logcat(LogPriority.INFO) {
                 "Page inpainting input: boxes=${input.boxes.size} extraDetector=${input.extraDetectorCount} " +
                     "labels=${input.labels.groupingBy {
@@ -65,11 +73,28 @@ class PageInpaintingEngine(
             // Bubble masks stay segmentation-only so speech bubble stroke
             // borders are never erased to a rectangle.
             val cleaned = if (mode != InpaintingMode.FAST) {
-                // The gate above guarantees a live LiteRT session here.
-                val lama = checkNotNull(litertInpainter)
-                inpainter.freeTextNeuralFill = { image, groupBoxes -> lama.inpaintFreeText(image, groupBoxes) }
-                inpainter.bubbleNeuralFill = { image, localMask, crop, side ->
-                    lama.inpaintMaskedSquare(image, localMask, crop, side)
+                val hayai = hayaiInpainter
+                val lama = litertInpainter
+                if (neuralModel == NeuralInpaintModel.HAYAI_NANO && hayai != null) {
+                    inpainter.freeTextNeuralFill = { image, _ ->
+                        inpainter.activeFreeTextMask?.let { mask -> hayai.inpaintMaskedPage(image, mask) }
+                    }
+                    inpainter.bubbleNeuralFill = { image, localMask, crop, side ->
+                        hayai.inpaintMaskedSquare(image, localMask, crop, side)
+                    }
+                } else {
+                    val checkedLama = checkNotNull(lama)
+                    inpainter.freeTextNeuralFill = { image, groupBoxes ->
+                        val mask = inpainter.activeFreeTextMask
+                        if (mask != null) {
+                            checkedLama.inpaintMaskedPage(image, mask)
+                        } else {
+                            checkedLama.inpaintFreeText(image, groupBoxes)
+                        }
+                    }
+                    inpainter.bubbleNeuralFill = { image, localMask, crop, side ->
+                        checkedLama.inpaintMaskedSquare(image, localMask, crop, side)
+                    }
                 }
                 inpainter.inpaintRegions(
                     image = bitmap,
@@ -108,6 +133,7 @@ class PageInpaintingEngine(
     fun close() {
         inpainter.close()
         litertInpainter?.close()
+        hayaiInpainter?.close()
     }
 
     private fun markReady(pageTranslation: PageTranslation, degraded: Boolean = inpainter.lastRunDegraded) {
@@ -115,7 +141,7 @@ class PageInpaintingEngine(
         pageTranslation.errorMessage = null
         pageTranslation.inpaintingModeUsed = mode.stampName(
             neuralModel = neuralModel,
-            neuralAvailable = litertInpainter?.isAvailable() == true,
+            neuralAvailable = isSelectedNeuralAvailable(),
             degraded = degraded,
         )
         pageTranslation.updatedAt = System.currentTimeMillis()

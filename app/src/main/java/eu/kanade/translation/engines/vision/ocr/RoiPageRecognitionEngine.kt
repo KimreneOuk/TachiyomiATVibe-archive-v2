@@ -6,6 +6,8 @@ import eu.kanade.translation.engines.inpainting.InpaintingHardwareOverride
 import eu.kanade.translation.engines.inpainting.InpaintingMode
 import eu.kanade.translation.engines.inpainting.PageInpaintingEngine
 import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator
+import eu.kanade.translation.engines.inpainting.distill.DistilledFreeTextMaskEngine
+import eu.kanade.translation.engines.inpainting.hayai.HayaiOnnxInpaintingEngine
 import eu.kanade.translation.engines.inpainting.litert.LiteRTMangaInpaintingEngine
 import eu.kanade.translation.engines.runtime.onnx.OnnxModelStore
 import eu.kanade.translation.engines.vision.detection.OnnxPageTextDetector
@@ -79,8 +81,10 @@ class RoiPageRecognitionEngine(
      * `docs/superpowers/specs/2026-06-23-paddleocr-v6-det-onnx-integration-design.md`.
      */
     internal var paddleDet: PaddleOcrV6DetEngine? = null
+    internal var freeTextMasker: DistilledFreeTextMaskEngine? = null
     internal var inpainting: NeuralInpaintingCoordinator? = null
     internal var litertInpainting: LiteRTMangaInpaintingEngine? = null
+    internal var hayaiInpainting: HayaiOnnxInpaintingEngine? = null
     internal var pageInpainter: PageInpaintingEngine? = null
 
     @Volatile
@@ -229,6 +233,20 @@ class RoiPageRecognitionEngine(
             logcat(LogPriority.ERROR, e) { "Error closing inpainting" }
         } finally {
             inpainting = null
+        }
+        try {
+            freeTextMasker?.close()
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Error closing freeTextMasker" }
+        } finally {
+            freeTextMasker = null
+        }
+        try {
+            hayaiInpainting?.close()
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Error closing hayaiInpainting" }
+        } finally {
+            hayaiInpainting = null
         }
         try {
             litertInpainting?.close()

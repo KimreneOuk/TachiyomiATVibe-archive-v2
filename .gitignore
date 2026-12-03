@@ -39,6 +39,9 @@ AGENT_*.md
 tools/**/output/
 tools/**/.settings.json
 tools/**/__pycache__/
+tools/birefnet_mask_eval/weights/
+tools/birefnet_mask_eval/outputs/
+tools/birefnet_mask_eval/.venv/
 __pycache__/
 *.pyc
 

@@ -107,4 +107,7 @@ internal class AotLiteRtTensorAdapter : LiteRtTensorAdapter {
 internal fun tensorAdapterFor(model: NeuralInpaintModel): LiteRtTensorAdapter = when (model) {
     NeuralInpaintModel.LAMA_LITERT_GPU -> LamaLiteRtTensorAdapter()
     NeuralInpaintModel.AOT_GAN -> AotLiteRtTensorAdapter()
+    NeuralInpaintModel.HAYAI_NANO -> throw IllegalArgumentException(
+        "HAYAI_NANO runs via HayaiOnnxInpaintingEngine on CPU ONNX, not LiteRT",
+    )
 }

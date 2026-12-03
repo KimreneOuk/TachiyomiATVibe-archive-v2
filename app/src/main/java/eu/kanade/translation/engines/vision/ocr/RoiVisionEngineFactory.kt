@@ -3,6 +3,8 @@
 import android.content.Context
 import eu.kanade.translation.engines.inpainting.PageInpaintingEngine
 import eu.kanade.translation.engines.inpainting.aot.NeuralInpaintingCoordinator
+import eu.kanade.translation.engines.inpainting.distill.DistilledFreeTextMaskEngine
+import eu.kanade.translation.engines.inpainting.hayai.HayaiOnnxInpaintingEngine
 import eu.kanade.translation.engines.inpainting.litert.LiteRTMangaInpaintingEngine
 import eu.kanade.translation.engines.runtime.onnx.HardwareDiscoveryEngine
 import eu.kanade.translation.engines.runtime.onnx.LiteRtVisionPaths
@@ -22,6 +24,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.translation.NeuralInpaintModel
 import tachiyomi.domain.translation.OcrModel
 import tachiyomi.domain.translation.PaddleOcrExecutionProvider
 
@@ -257,51 +260,13 @@ internal suspend fun RoiPageRecognitionEngine.initialize() {
                 }
                 OcrModel.MLKIT -> MlKitRoiOcrEngine(language)
             }
-            // load PaddleOCR-v6 det for the INPAINTER (free-text
-            // erase mask) whenever the asset is available, independent of OCR
-            // model. Previously gated behind a removed experimental flag, so
-            // the default MANGAOCR path never got Paddle-driven masking. The
-            // PADDLEOCR_V6_SMALL branch above already built it for rec.
-            if (ocrModel != OcrModel.PADDLEOCR_V6_SMALL && paddleDet == null) {
-                if (modelStore.paddleOcrV6LiteRtAssetsAvailable()) {
-                    try {
-                        val liteRtPaths = modelStore.ensurePaddleOcrV6LiteRt()
-                        paddleDet = PaddleOcrV6DetEngine().also {
-                            it.initializeLiteRt(
-                                modelFile = liteRtPaths.detectorModel,
-                                preferGpu = true,
-                                allowXnnpackFallback = true,
-                                numThreads = 4,
-                            )
-                        }
-                        logcat(LogPriority.INFO) {
-                            "LiteRT init: PaddleOCR det OK (free-text erase mask for $ocrModel)"
-                        }
-                    } catch (e: Exception) {
-                        logcat(LogPriority.WARN, e) {
-                            "LiteRT init: PaddleOCR det failed for inpainter; checking ONNX"
-                        }
-                    }
+            val localFreeTextMasker = if (modelStore.distillTextMaskAssetsAvailable()) {
+                DistilledFreeTextMaskEngine(context).also {
+                    logcat(LogPriority.INFO) { "Distill free-text masker configured (lazy CPU ORT + white-halo expansion)" }
                 }
-                if (paddleDet == null && (modelStore.paddleOcrV6DetAvailable() || modelStore.paddleOcrV6DetAssetsAvailable())) {
-                    try {
-                        val detPaths = modelStore.ensurePaddleOcrV6Det()
-                        paddleDet = PaddleOcrV6DetEngine().also {
-                            it.initialize(detPaths.detectionModel)
-                        }
-                        logcat(LogPriority.INFO) {
-                            "ONNX init: PaddleOCR det OK (free-text erase mask)"
-                        }
-                    } catch (e: Exception) {
-                        logcat(LogPriority.WARN, e) {
-                            "ONNX init: PaddleOCR det failed; free-text erase falls back to detector-v4 boxes"
-                        }
-                    }
-                } else if (paddleDet == null) {
-                    logcat(LogPriority.WARN) {
-                        "PaddleOCR det asset missing; free-text erase falls back to detector-v4 boxes"
-                    }
-                }
+            } else {
+                logcat(LogPriority.WARN) { "Distill free-text masker asset missing; free-text falls back to detector boxes" }
+                null
             }
             logcat(LogPriority.INFO) {
                 "ONNX init: OCR OK (backend=${roiOcrEngine!!::class.simpleName}), " +
@@ -311,28 +276,34 @@ internal suspend fun RoiPageRecognitionEngine.initialize() {
                 neuralModel = neuralInpaintModel,
                 hardwareOverride = inpaintingHardwareOverride,
             )
-            localInpainting.paddleDetector = paddleDet
-            var localLiteRT: LiteRTMangaInpaintingEngine? = null
-            if (inpaintingMode.initializesNeuralSessions) {
-                // BOTH selectable neural models execute through the shared
-                // LiteRT GPU runtime. AOT_GAN uses the optimized FP16
-                // TFLite (aot-512-regen-gap) via its tensor adapter â€” the
-                // legacy ONNX AOT ladder is no longer instantiated or
-                // routed to for the selected model.
-                logcat(LogPriority.INFO) {
-                    "LiteRT init: preparing $neuralInpaintModel via LiteRT GPU-first runtime"
-                }
-                localLiteRT = LiteRTMangaInpaintingEngine(context, neuralModel = neuralInpaintModel)
-            } else {
-                logcat(LogPriority.INFO) { "LiteRT init: FAST inpainting mode; skipping neural session initialization" }
+            localInpainting.freeTextMaskProvider = localFreeTextMasker?.let { masker ->
+                { image, boxes -> masker.buildPageMask(image, boxes) }
             }
+            var localLiteRT: LiteRTMangaInpaintingEngine? = null
+            var localHayai: HayaiOnnxInpaintingEngine? = null
+            if (inpaintingMode.initializesNeuralSessions) {
+                if (neuralInpaintModel == NeuralInpaintModel.HAYAI_NANO) {
+                    logcat(LogPriority.INFO) { "ONNX init: preparing HAYAI_NANO via CPU ORT runtime" }
+                    localHayai = HayaiOnnxInpaintingEngine(context)
+                } else {
+                    logcat(LogPriority.INFO) {
+                        "LiteRT init: preparing $neuralInpaintModel via LiteRT GPU-first runtime"
+                    }
+                    localLiteRT = LiteRTMangaInpaintingEngine(context, neuralModel = neuralInpaintModel)
+                }
+            } else {
+                logcat(LogPriority.INFO) { "Neural init: FAST inpainting mode; skipping neural session initialization" }
+            }
+            freeTextMasker = localFreeTextMasker
             inpainting = localInpainting
             litertInpainting = localLiteRT
+            hayaiInpainting = localHayai
             pageInpainter = PageInpaintingEngine(
                 mode = inpaintingMode,
                 inpainter = localInpainting,
                 litertInpainter = localLiteRT,
                 neuralModel = neuralInpaintModel,
+                hayaiInpainter = localHayai,
             )
             initialized = true
             val elapsedMs = (System.nanoTime() - startTime) / 1_000_000

@@ -2,6 +2,7 @@ package eu.kanade.translation.engines.inpainting.litert
 
 import android.content.Context
 import eu.kanade.translation.engines.inpainting.InpaintingMode
+import eu.kanade.translation.engines.runtime.onnx.OnnxModelStore
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.translation.NeuralInpaintModel
@@ -24,6 +25,7 @@ internal object LiteRtInpaintingAssetManager {
     internal fun displayNameFor(neuralModel: NeuralInpaintModel): String = when (neuralModel) {
         NeuralInpaintModel.LAMA_LITERT_GPU -> "Manga LaMa (LiteRT GPU)"
         NeuralInpaintModel.AOT_GAN -> "AOT-GAN"
+        NeuralInpaintModel.HAYAI_NANO -> "Hayai-Inpaint Nano (ONNX CPU)"
     }
 
     /**
@@ -32,6 +34,9 @@ internal object LiteRtInpaintingAssetManager {
      * GPU session, so callers may preflight from the UI thread.
      */
     internal fun isModelAssetPresent(context: Context, neuralModel: NeuralInpaintModel): Boolean {
+        if (neuralModel == NeuralInpaintModel.HAYAI_NANO) {
+            return OnnxModelStore(context).hayaiInpaintNanoAssetsAvailable()
+        }
         val prefs = context.getSharedPreferences(MODEL_CACHE_PREFS, Context.MODE_PRIVATE)
         val appUpdateTime = try {
             context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
@@ -63,6 +68,7 @@ internal object LiteRtInpaintingAssetManager {
     private fun assetCandidatesFor(neuralModel: NeuralInpaintModel): List<String> = when (neuralModel) {
         NeuralInpaintModel.LAMA_LITERT_GPU -> listOf(MODEL_FP16_PATH, FALLBACK_FP16_GZ, FALLBACK_DYN_INT8)
         NeuralInpaintModel.AOT_GAN -> listOf(tensorAdapterFor(neuralModel).modelAssetPath)
+        NeuralInpaintModel.HAYAI_NANO -> listOf("models/inpainting/hayai_inpaint_nano_512.onnx")
     }
 
     private fun bundledAssetPresent(context: Context, assetPath: String): Boolean =

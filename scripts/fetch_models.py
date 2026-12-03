@@ -28,6 +28,8 @@ MODEL_GROUPS = {
     "paddle": "ocr/paddle-v6-small/",
     "aot": "inpainting/aot_512_regen_gap_fp16.tflite",
     "lama": "inpainting/manga_lama_fused_fp16.tflite",
+    "hayai": "inpainting/hayai_inpaint_nano_512.onnx",
+    "distill": "masking/",
     "fumeto": "fumeto/",
     "coloring": "coloring/",
 }

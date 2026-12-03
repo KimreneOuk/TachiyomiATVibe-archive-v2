@@ -20,6 +20,8 @@ class ModelProvisioningTest(unittest.TestCase):
             "ocr/paddle-v6-small/litert/PP-OCRv6_small_rec.txt",
             "inpainting/aot_512_regen_gap_fp16.tflite",
             "inpainting/manga_lama_fused_fp16.tflite",
+            "inpainting/hayai_inpaint_nano_512.onnx",
+            "masking/comic-text-mask-distill-int8.onnx",
         }
         entries = {entry["path"]: entry for entry in self.files}
         self.assertFalse(required - entries.keys(), "fresh builds must include optimized OCR and both inpainters")

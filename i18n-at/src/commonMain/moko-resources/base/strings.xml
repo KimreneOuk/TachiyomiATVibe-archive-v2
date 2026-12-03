@@ -90,6 +90,7 @@
     <string name="pref_inpainting_mode_lama_gpu">Manga LaMa (LiteRT GPU FP16)</string>
     <string name="pref_inpainting_neural_model">Neural inpainting model</string>
     <string name="pref_inpainting_neural_model_aot_gan">AOT-GAN (LiteRT GPU FP16)</string>
+    <string name="pref_inpainting_neural_model_hayai_nano">Hayai-Inpaint Nano (ONNX CPU)</string>
     <string name="pref_colorization_title">Colorization</string>
     <string name="pref_colorization_enabled">Colorize pages</string>
     <string name="pref_colorization_enabled_summary">Run on-device coloring after inpainting (slower pass)</string>
