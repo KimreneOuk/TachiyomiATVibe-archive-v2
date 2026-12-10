@@ -1,8 +1,8 @@
-package eu.kanade.translation.models.source
+package eu.kanade.translation.modelpack.source
 
 import android.content.Context
-import eu.kanade.translation.models.ModelFileSpec
-import eu.kanade.translation.models.PackSourceKind
+import eu.kanade.translation.modelpack.ModelFileSpec
+import eu.kanade.translation.modelpack.PackSourceKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

@@ -1,4 +1,4 @@
-package eu.kanade.translation.models.imports
+package eu.kanade.translation.modelpack.imports
 
 import java.io.File
 import java.io.IOException

@@ -1,12 +1,12 @@
 package eu.kanade.presentation.models
 
-import eu.kanade.translation.models.DeleteBlockReason
-import eu.kanade.translation.models.ModelPackDescriptor
-import eu.kanade.translation.models.PackFailure
-import eu.kanade.translation.models.PackInstallState
-import eu.kanade.translation.models.PackProgress
-import eu.kanade.translation.models.PackStatus
-import eu.kanade.translation.models.Portability
+import eu.kanade.translation.modelpack.DeleteBlockReason
+import eu.kanade.translation.modelpack.ModelPackDescriptor
+import eu.kanade.translation.modelpack.PackFailure
+import eu.kanade.translation.modelpack.PackInstallState
+import eu.kanade.translation.modelpack.PackProgress
+import eu.kanade.translation.modelpack.PackStatus
+import eu.kanade.translation.modelpack.Portability
 
 /** How the screen labels a pack row; the composable resolves localized strings. */
 enum class PackUiState { NOT_INSTALLABLE, INSTALLABLE, INSTALLING, INSTALLED, FAILED }

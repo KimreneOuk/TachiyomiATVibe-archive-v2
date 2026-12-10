@@ -1,7 +1,7 @@
-package eu.kanade.translation.models
+package eu.kanade.translation.modelpack
 
-import eu.kanade.translation.models.source.HttpPackSource
-import eu.kanade.translation.models.source.PackSourceException
+import eu.kanade.translation.modelpack.source.HttpPackSource
+import eu.kanade.translation.modelpack.source.PackSourceException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async

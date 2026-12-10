@@ -1,7 +1,7 @@
-package eu.kanade.translation.models.store
+package eu.kanade.translation.modelpack.store
 
-import eu.kanade.translation.models.PackId
-import eu.kanade.translation.models.PackSourceKind
+import eu.kanade.translation.modelpack.PackId
+import eu.kanade.translation.modelpack.PackSourceKind
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json

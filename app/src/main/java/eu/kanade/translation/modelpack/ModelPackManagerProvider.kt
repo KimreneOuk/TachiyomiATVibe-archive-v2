@@ -1,14 +1,14 @@
-package eu.kanade.translation.models
+package eu.kanade.translation.modelpack
 
 import android.content.Context
 import android.net.ConnectivityManager
-import eu.kanade.translation.models.ModelPackDescriptor
-import eu.kanade.translation.models.PackSourceKind
-import eu.kanade.translation.models.imports.ImportSources
-import eu.kanade.translation.models.imports.MutableCatalog
-import eu.kanade.translation.models.source.AssetPackSource
-import eu.kanade.translation.models.source.HttpPackSource
-import eu.kanade.translation.models.source.ModelPackSource
+import eu.kanade.translation.modelpack.ModelPackDescriptor
+import eu.kanade.translation.modelpack.PackSourceKind
+import eu.kanade.translation.modelpack.imports.ImportSources
+import eu.kanade.translation.modelpack.imports.MutableCatalog
+import eu.kanade.translation.modelpack.source.AssetPackSource
+import eu.kanade.translation.modelpack.source.HttpPackSource
+import eu.kanade.translation.modelpack.source.ModelPackSource
 import java.io.File
 
 /**

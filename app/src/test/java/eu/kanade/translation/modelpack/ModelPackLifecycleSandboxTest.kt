@@ -1,7 +1,7 @@
-package eu.kanade.translation.models
+package eu.kanade.translation.modelpack
 
-import eu.kanade.translation.models.source.LocalDirectoryPackSource
-import eu.kanade.translation.models.source.ModelPackSource
+import eu.kanade.translation.modelpack.source.LocalDirectoryPackSource
+import eu.kanade.translation.modelpack.source.ModelPackSource
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain

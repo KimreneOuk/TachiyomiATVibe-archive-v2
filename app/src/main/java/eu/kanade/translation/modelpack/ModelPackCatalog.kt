@@ -1,4 +1,4 @@
-package eu.kanade.translation.models
+package eu.kanade.translation.modelpack
 
 /**
  * Embedded prototype catalog. The catalog lives in code for this prototype:

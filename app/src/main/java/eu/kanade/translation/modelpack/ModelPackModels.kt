@@ -1,4 +1,4 @@
-package eu.kanade.translation.models
+package eu.kanade.translation.modelpack
 
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow

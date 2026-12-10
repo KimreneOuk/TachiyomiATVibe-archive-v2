@@ -1,20 +1,20 @@
-package eu.kanade.translation.models.imports
+package eu.kanade.translation.modelpack.imports
 
-import eu.kanade.translation.models.DeleteResult
-import eu.kanade.translation.models.ModelFileSpec
-import eu.kanade.translation.models.ModelFormat
-import eu.kanade.translation.models.ModelPackDescriptor
-import eu.kanade.translation.models.ModelPackManager
-import eu.kanade.translation.models.ModelVariantDescriptor
-import eu.kanade.translation.models.PackInstallState
-import eu.kanade.translation.models.PackRole
-import eu.kanade.translation.models.PackSourceKind
-import eu.kanade.translation.models.Portability
-import eu.kanade.translation.models.ExecutionTarget
-import eu.kanade.translation.models.VerifyResult
-import eu.kanade.translation.models.source.ModelPackSource
-import eu.kanade.translation.models.source.PackSourceException
-import eu.kanade.translation.models.store.PackStoreIo
+import eu.kanade.translation.modelpack.DeleteResult
+import eu.kanade.translation.modelpack.ModelFileSpec
+import eu.kanade.translation.modelpack.ModelFormat
+import eu.kanade.translation.modelpack.ModelPackDescriptor
+import eu.kanade.translation.modelpack.ModelPackManager
+import eu.kanade.translation.modelpack.ModelVariantDescriptor
+import eu.kanade.translation.modelpack.PackInstallState
+import eu.kanade.translation.modelpack.PackRole
+import eu.kanade.translation.modelpack.PackSourceKind
+import eu.kanade.translation.modelpack.Portability
+import eu.kanade.translation.modelpack.ExecutionTarget
+import eu.kanade.translation.modelpack.VerifyResult
+import eu.kanade.translation.modelpack.source.ModelPackSource
+import eu.kanade.translation.modelpack.source.PackSourceException
+import eu.kanade.translation.modelpack.store.PackStoreIo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,7 +60,7 @@ internal class MappedImportSource(private val sources: Map<String, VariantImport
 
     override val kind = PackSourceKind.USER_IMPORT
 
-    override suspend fun copyInto(spec: eu.kanade.translation.models.ModelFileSpec, target: File): Long {
+    override suspend fun copyInto(spec: eu.kanade.translation.modelpack.ModelFileSpec, target: File): Long {
         val delegate = sources[spec.sourceRef] ?: throw PackSourceException("No import source provided for ${spec.path}")
         return try {
             delegate.copyInto(target)
@@ -155,9 +155,9 @@ class ImportedVariantManagerImpl(
             ImportSources.unregister(variantId)
         }
         val version = when (installResult) {
-            is eu.kanade.translation.models.InstallResult.Installed -> descriptor.version
-            is eu.kanade.translation.models.InstallResult.AlreadyInstalled -> descriptor.version
-            is eu.kanade.translation.models.InstallResult.Failed -> {
+            is eu.kanade.translation.modelpack.InstallResult.Installed -> descriptor.version
+            is eu.kanade.translation.modelpack.InstallResult.AlreadyInstalled -> descriptor.version
+            is eu.kanade.translation.modelpack.InstallResult.Failed -> {
                 catalog.remove(variantId)
                 val failure = installResult.failure
                 return ImportOutcome.Rejected(

@@ -1,10 +1,10 @@
-package eu.kanade.translation.models.imports
+package eu.kanade.translation.modelpack.imports
 
-import eu.kanade.translation.models.ModelPackCatalog
-import eu.kanade.translation.models.ModelPackDescriptor
-import eu.kanade.translation.models.ModelPackManager
-import eu.kanade.translation.models.PackInstallState
-import eu.kanade.translation.models.store.PackStoreIo
+import eu.kanade.translation.modelpack.ModelPackCatalog
+import eu.kanade.translation.modelpack.ModelPackDescriptor
+import eu.kanade.translation.modelpack.ModelPackManager
+import eu.kanade.translation.modelpack.PackInstallState
+import eu.kanade.translation.modelpack.store.PackStoreIo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString

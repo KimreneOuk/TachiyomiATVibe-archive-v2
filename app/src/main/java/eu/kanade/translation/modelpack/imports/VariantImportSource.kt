@@ -1,4 +1,4 @@
-package eu.kanade.translation.models.imports
+package eu.kanade.translation.modelpack.imports
 
 import android.content.Context
 import android.net.Uri

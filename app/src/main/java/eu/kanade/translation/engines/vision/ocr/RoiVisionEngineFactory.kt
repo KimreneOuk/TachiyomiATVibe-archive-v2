@@ -1,4 +1,4 @@
-﻿package eu.kanade.translation.engines.vision.ocr
+package eu.kanade.translation.engines.vision.ocr
 
 import android.content.Context
 import eu.kanade.translation.engines.inpainting.PageInpaintingEngine
@@ -11,8 +11,8 @@ import eu.kanade.translation.engines.runtime.onnx.LiteRtVisionPaths
 import eu.kanade.translation.engines.runtime.onnx.ModelPaths
 import eu.kanade.translation.engines.runtime.onnx.PaddleOcrProviderOverride
 import eu.kanade.translation.engines.runtime.onnx.PaddleOcrSessionFactory
-import eu.kanade.translation.models.ModelPackCatalog
-import eu.kanade.translation.models.ModelPackManagerProvider
+import eu.kanade.translation.modelpack.ModelPackCatalog
+import eu.kanade.translation.modelpack.ModelPackManagerProvider
 import eu.kanade.translation.engines.vision.detection.OnnxPageTextDetector
 import eu.kanade.translation.engines.vision.detection.OnnxPanelDetector
 import eu.kanade.translation.engines.vision.ocr.paddle.batch.PaddleOcrDevicePolicy

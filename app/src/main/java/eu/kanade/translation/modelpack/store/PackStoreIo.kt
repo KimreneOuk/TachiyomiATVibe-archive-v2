@@ -1,4 +1,4 @@
-package eu.kanade.translation.models.store
+package eu.kanade.translation.modelpack.store
 
 import java.io.File
 import java.io.FileOutputStream

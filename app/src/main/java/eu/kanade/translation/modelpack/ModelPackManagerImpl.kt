@@ -1,9 +1,9 @@
-package eu.kanade.translation.models
+package eu.kanade.translation.modelpack
 
-import eu.kanade.translation.models.source.ModelPackSource
-import eu.kanade.translation.models.source.PackSourceException
-import eu.kanade.translation.models.store.ActivePackRecord
-import eu.kanade.translation.models.store.PackStoreIo
+import eu.kanade.translation.modelpack.source.ModelPackSource
+import eu.kanade.translation.modelpack.source.PackSourceException
+import eu.kanade.translation.modelpack.store.ActivePackRecord
+import eu.kanade.translation.modelpack.store.PackStoreIo
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext

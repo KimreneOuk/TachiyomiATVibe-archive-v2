@@ -1,7 +1,7 @@
-package eu.kanade.translation.models.imports
+package eu.kanade.translation.modelpack.imports
 
-import eu.kanade.translation.models.ModelPackManagerImpl
-import eu.kanade.translation.models.PackInstallState
+import eu.kanade.translation.modelpack.ModelPackManagerImpl
+import eu.kanade.translation.modelpack.PackInstallState
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -290,7 +290,7 @@ class ImportPipelineSandboxTest {
             sourceFor = { ImportSources.active[it.id] },
         )
         manager2.refresh()
-        manager2.verify(imported.variantId) shouldBe eu.kanade.translation.models.VerifyResult.Verified
+        manager2.verify(imported.variantId) shouldBe eu.kanade.translation.modelpack.VerifyResult.Verified
         manager2.statuses.value.single().installState shouldBe PackInstallState.Installed("1.0.0", null)
         // Named invariant: acquired leases are for catalog packs only; imports stay unbindable until L2/L3 exists.
         manager2.acquire(imported.variantId) shouldBe null

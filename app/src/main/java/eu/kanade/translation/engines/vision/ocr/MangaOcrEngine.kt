@@ -1,4 +1,4 @@
-﻿package eu.kanade.translation.engines.vision.ocr
+package eu.kanade.translation.engines.vision.ocr
 
 import ai.onnxruntime.OnnxTensor
 import android.graphics.Bitmap
@@ -6,7 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.Paint
-import eu.kanade.translation.models.PackLease
+import eu.kanade.translation.modelpack.PackLease
 import eu.kanade.translation.processing.memory.BitmapPool
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
