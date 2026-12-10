@@ -298,14 +298,6 @@ internal fun NeuralInpaintingCoordinator.runPreparedFixedCandidate(
                 offset = prepared.offset,
                 grayscale = prepared.grayscale,
             )
-            val stats = AotOutputGuard.inspect(candidate, prepared.croppedMaskPixels, side, side)
-            if (AotOutputGuard.classify(stats)) {
-                logcat(LogPriority.WARN) {
-                    "[inpaint] route=$route output_diagnostic=suspicious_uniform " +
-                        "mean=${stats.mean} variance=${stats.variance} channelDelta=${stats.channelDelta} " +
-                        "masked=${stats.maskedCount} decision=none"
-                }
-            }
             lastAcceptedRoute = route
             logcat(LogPriority.INFO) {
                 "[inpaint] route=$route accepted totalMs=${elapsedMs(started)} crop=${side}x$side " +

@@ -260,16 +260,6 @@ internal fun NeuralInpaintingCoordinator.inpaint(
         }
 
         val candidate = scaled
-        val guardStats = isSuspiciousUniformOutput(candidate, maskBitmap, maskAlreadyCropped, xMin, yMin, cropWidth, cropHeight)
-        if (guardStats != null) {
-            logcat(LogPriority.INFO) {
-                "[inpaint] route=$route output_diagnostic=suspicious_uniform decision=none " +
-                    "mean=${"%.1f".format(guardStats.mean)} " +
-                    "variance=${"%.1f".format(guardStats.variance)} " +
-                    "channelDelta=${"%.1f".format(guardStats.channelDelta)} " +
-                    "masked=${guardStats.maskedCount} crop=${cropWidth}x$cropHeight"
-            }
-        }
 
         blended = featherBlend(image, candidate, maskBitmap, maskAlreadyCropped, xMin, yMin, cropWidth, cropHeight, featherRampPx)
 
@@ -296,48 +286,6 @@ internal fun NeuralInpaintingCoordinator.inpaint(
         if (maskInput != null) BitmapPool.putARGB8888(maskInput)
         if (imgInput != null) BitmapPool.putARGB8888(imgInput)
     }
-}
-
-/**
- * Returns masked-region stats when the AOT candidate is a suspicious uniform
- * fill (near-black / mid-gray / near-white), else null. Renamed from
- * isSuspiciousGrayOutput since the guard now covers three failure modes.
- */
-internal fun NeuralInpaintingCoordinator.isSuspiciousUniformOutput(
-    inpainted: Bitmap,
-    mask: Bitmap,
-    maskAlreadyCropped: Boolean,
-    xMin: Int,
-    yMin: Int,
-    width: Int,
-    height: Int,
-): AotOutputGuard.GuardStats? {
-    // clamp the read region to the actual bitmap bounds as a
-    // safety net (a delegate shape mismatch / OOM partial fill could produce
-    // a smaller bitmap; the guard result on the visible region is still valid).
-    val inpW = min(width, inpainted.width)
-    val inpH = min(height, inpainted.height)
-    val mskW = min(width, mask.width)
-    val mskH = min(height, mask.height)
-    val safeW = min(inpW, mskW)
-    val safeH = min(inpH, mskH)
-
-    // size buffers to the ACTUAL read region, not the pooled
-    // MAX_TOTAL_PIXELS. width/height are unbounded CROP dims (cropMargin can
-    // exceed MAX_INFERENCE_DIM); reading them into the pooled buffer overflows
-    // â†’ ArrayIndexOutOfBoundsException that crashed inpaint on large text
-    // regions. Fall back to a transient allocation when the crop exceeds the pool cap.
-    val readSize = safeW * safeH
-    val inpaintedPixels = if (readSize <= MAX_TOTAL_PIXELS) getResultPixels() else IntArray(readSize)
-    val maskPixels = if (readSize <= MAX_TOTAL_PIXELS) getMaskPixels() else IntArray(readSize)
-    inpainted.getPixels(inpaintedPixels, 0, safeW, 0, 0, safeW, safeH)
-    if (maskAlreadyCropped) {
-        mask.getPixels(maskPixels, 0, safeW, 0, 0, safeW, safeH)
-    } else {
-        mask.getPixels(maskPixels, 0, safeW, xMin, yMin, safeW, safeH)
-    }
-    val stats = AotOutputGuard.inspect(inpaintedPixels, maskPixels, safeW, safeH)
-    return if (AotOutputGuard.classify(stats)) stats else null
 }
 
 internal fun NeuralInpaintingCoordinator.featherBlend(

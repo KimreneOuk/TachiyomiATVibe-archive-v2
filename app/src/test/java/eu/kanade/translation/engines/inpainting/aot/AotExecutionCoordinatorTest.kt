@@ -155,9 +155,6 @@ class AotExecutionCoordinatorTest {
     @Test
     fun `suspicious output diagnostics never select fallback or report backend failure`() {
         val pixels = IntArray(64) { 0xFF808080.toInt() }
-        val mask = IntArray(64) { 0xFFFFFFFF.toInt() }
-        val stats = AotOutputGuard.inspect(pixels, mask, 8, 8)
-        AotOutputGuard.classify(stats) shouldBe true
         val healthEvents = mutableListOf<AotExecutionCoordinator.Backend>()
 
         val result = AotExecutionCoordinator.run(
